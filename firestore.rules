@@ -1,0 +1,88 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function admin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    function stringMax(v, n) { return v is string && v.size() <= n; }
+    function validSponsor(s) {
+      let type = s.type;
+      let name = s.name;
+      return s is map && s.keys().hasOnly(['type','name']) && type is string && type.size() > 0 && type.size() <= 60 && name is string && name.size() >= 3 && name.size() <= 160;
+    }
+    function sponsorAt(s, i) { return s.size() <= i || validSponsor(s[i]); }
+    function validDetails(d) {
+      return d.keys().hasOnly(['customerName','phone','graduate','father','mother','school','eventDate','eventTime','venue','address','reception','receptionVenue','receptionAddress','sponsors','city','year','quantity','notes'])
+        && stringMax(d.customerName,100) && d.customerName.size() >= 3
+        && stringMax(d.phone,24) && d.phone.size() >= 7
+        && stringMax(d.graduate,160) && d.graduate.size() >= 3
+        && stringMax(d.father,160) && stringMax(d.mother,160)
+        && stringMax(d.school,160) && d.school.size() >= 2
+        && stringMax(d.eventDate,10) && d.eventDate.size() == 10
+        && stringMax(d.eventTime,5) && d.eventTime.size() == 5
+        && stringMax(d.venue,160) && d.venue.size() >= 2
+        && stringMax(d.address,300) && d.address.size() >= 3
+        && d.reception is bool && stringMax(d.receptionVenue,160) && stringMax(d.receptionAddress,300)
+        && (!d.reception || (d.receptionVenue.size() > 0 && d.receptionAddress.size() > 0))
+        && stringMax(d.city,100) && d.city.size() >= 2
+        && d.year is int && d.year >= 2020 && d.year <= 2100
+        && d.quantity is int && d.quantity > 0 && d.quantity <= 10000
+        && stringMax(d.notes,1500)
+        && validSponsors(d.sponsors);
+    }
+    function validSponsors(s) {
+      return s is list && s.size() <= 7
+        && sponsorAt(s,0) && sponsorAt(s,1) && sponsorAt(s,2)
+        && sponsorAt(s,3) && sponsorAt(s,4) && sponsorAt(s,5) && sponsorAt(s,6);
+    }
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || admin());
+      allow list: if admin();
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name','email','createdAt'])
+        && stringMax(request.resource.data.name,100)
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.createdAt == request.time;
+      allow delete: if false;
+    }
+    match /admins/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || admin());
+      allow list: if admin();
+      allow create: if admin()
+        && request.resource.data.keys().hasOnly(['name','email','role','createdAt','createdBy'])
+        && request.resource.data.role == 'admin'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.createdBy == request.auth.uid
+        && exists(/databases/$(database)/documents/users/$(uid))
+        && request.resource.data.email == get(/databases/$(database)/documents/users/$(uid)).data.email
+        && request.resource.data.name == get(/databases/$(database)/documents/users/$(uid)).data.name;
+      allow update, delete: if false;
+    }
+    match /orders/{id} {
+      allow read: if signedIn() && (resource.data.ownerId == request.auth.uid || admin());
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['ownerId','code','customerName','phone','details','requestedQuantity','confirmedQuantity','unitPriceCents','depositCents','status','adminNotes','createdAt','updatedAt'])
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.code.matches('INV-[A-F0-9]{8}')
+        && request.resource.data.customerName == request.resource.data.details.customerName
+        && request.resource.data.phone == request.resource.data.details.phone
+        && request.resource.data.requestedQuantity == request.resource.data.details.quantity
+        && request.resource.data.status == 'received'
+        && request.resource.data.confirmedQuantity == null
+        && request.resource.data.unitPriceCents == 0 && request.resource.data.depositCents == 0
+        && request.resource.data.adminNotes == ''
+        && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time
+        && validDetails(request.resource.data.details);
+      allow update: if admin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confirmedQuantity','unitPriceCents','depositCents','status','adminNotes','updatedAt'])
+        && request.resource.data.confirmedQuantity is int
+        && request.resource.data.confirmedQuantity > 0 && request.resource.data.confirmedQuantity <= 10000
+        && request.resource.data.unitPriceCents is int && request.resource.data.unitPriceCents >= 0 && request.resource.data.unitPriceCents <= 1000000
+        && request.resource.data.depositCents is int && request.resource.data.depositCents >= 0
+        && request.resource.data.depositCents <= request.resource.data.confirmedQuantity * request.resource.data.unitPriceCents
+        && request.resource.data.status in ['received','confirmed','production','ready','delivered']
+        && stringMax(request.resource.data.adminNotes,1500)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

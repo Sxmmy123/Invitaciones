@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.firebase/
+*-debug.log
+*.local
+.env
+.env.*
+!.env.example
+artifacts/
+coverage/
+*.tsbuildinfo
+*.zip
