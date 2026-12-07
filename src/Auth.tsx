@@ -32,7 +32,11 @@ export function AuthPage({
     ),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [visible, setVisible] = useState(false);
+    [visible, setVisible] = useState(false),
+    [enteredName, setEnteredName] = useState(
+      profile?.name || user?.displayName || "",
+    ),
+    [enteredPhone, setEnteredPhone] = useState(profile?.phone || "");
 
   useEffect(() => {
     if (!loading && adminLogin && admin) navigate("/admin", { replace: true });
@@ -123,7 +127,11 @@ export function AuthPage({
               : "Ingresa para completar tus datos."}
         </p>
         {!adminLogin && (
-          <div className="segmented" aria-label="Acceso de clientes">
+          <div
+            className="segmented"
+            role="group"
+            aria-label="Acceso de clientes"
+          >
             <button
               type="button"
               className={mode === "login" ? "active" : ""}
@@ -155,7 +163,14 @@ export function AuthPage({
                 maxLength={100}
                 autoComplete="name"
                 placeholder="Samuel Valencia"
-                defaultValue={profile?.name || user?.displayName || ""}
+                defaultValue={
+                  adminLogin
+                    ? profile?.name || user?.displayName || ""
+                    : enteredName
+                }
+                onChange={(event) => {
+                  if (!adminLogin) setEnteredName(event.target.value);
+                }}
                 disabled={busy}
               />
             </label>
@@ -172,7 +187,8 @@ export function AuthPage({
                 maxLength={24}
                 autoComplete="tel"
                 placeholder="70012345"
-                defaultValue={profile?.phone || ""}
+                defaultValue={enteredPhone}
+                onChange={(event) => setEnteredPhone(event.target.value)}
                 disabled={busy}
               />
             </label>

@@ -104,8 +104,14 @@ export default function App() {
   )
     return entry(
       <Routes>
-        <Route path="/ingresar" element={<AuthPage entry />} />
-        <Route path="/admin/ingresar" element={<AuthPage adminLogin entry />} />
+        <Route
+          path="/ingresar"
+          element={<AuthPage key="client-access" entry />}
+        />
+        <Route
+          path="/admin/ingresar"
+          element={<AuthPage key="admin-access" adminLogin entry />}
+        />
         <Route
           path="*"
           element={
