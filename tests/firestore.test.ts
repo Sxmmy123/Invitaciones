@@ -16,8 +16,36 @@ import {
   updateDoc,
   writeBatch,
   runTransaction,
+  deleteDoc,
 } from "firebase/firestore";
-import { emptyInvitation } from "../src/model";
+import { deliveryDateValid, emptyInvitation } from "../src/model";
+
+describe("Fecha de entrega", () => {
+  it("acepta vacío o fechas reales y comprueba años bisiestos", () => {
+    for (const value of [
+      "",
+      "2026-12-24",
+      "2028-02-29",
+      "2000-02-29",
+      "0001-01-01",
+    ]) {
+      expect(deliveryDateValid(value)).toBe(true);
+    }
+    for (const value of [
+      "2027-02-29",
+      "2100-02-29",
+      "2026-04-31",
+      "2026-13-01",
+      "2026-00-01",
+      "2026-12-00",
+      "0000-01-01",
+      "24/12/2026",
+      "2026-1-01",
+    ]) {
+      expect(deliveryDateValid(value)).toBe(false);
+    }
+  });
+});
 
 const suite = process.env.FIRESTORE_EMULATOR_HOST ? describe : describe.skip;
 suite("Permisos de pedidos y administradores", () => {
@@ -67,6 +95,22 @@ suite("Permisos de pedidos y administradores", () => {
       clientEditedAt: serverTimestamp(),
     };
   };
+  const design = (id = "design-one") => ({
+    name: "Graduación elegante",
+    width: 2400,
+    height: 3600,
+    printWidthMm: 148,
+    printHeightMm: 210.5,
+    originalPath: `designs/${id}/images/original.png`,
+    backgroundPath: "",
+    fontAssets: [
+      { family: "Manrope", path: `designs/${id}/fonts/manrope.woff2` },
+    ],
+    regions: [],
+    createdBy: "owner",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
   beforeAll(async () => {
     env = await initializeTestEnvironment({
       projectId: "demo-invita",
@@ -515,6 +559,140 @@ suite("Permisos de pedidos y administradores", () => {
     await assertFails(
       updateDoc(doc(db, "orders/one"), {
         depositCents: 99999,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+  it("reserva la fecha de entrega al administrador y rechaza días inexistentes", async () => {
+    const client = env.authenticatedContext("client-a").firestore();
+    const owner = env.authenticatedContext("owner").firestore();
+    await setDoc(doc(client, "orders/delivery"), order());
+    const update = {
+      confirmedQuantity: 100,
+      unitPriceCents: 250,
+      depositCents: 5000,
+      status: "confirmed",
+      updatedAt: serverTimestamp(),
+    };
+    await assertSucceeds(
+      updateDoc(doc(owner, "orders/delivery"), {
+        ...update,
+        deliveryDate: "2028-02-29",
+      }),
+    );
+    expect(
+      (await getDoc(doc(client, "orders/delivery"))).data()!.deliveryDate,
+    ).toBe("2028-02-29");
+    for (const deliveryDate of [
+      "2027-02-29",
+      "2100-02-29",
+      "2026-04-31",
+      "2026-13-01",
+      "0000-01-01",
+      "24/12/2026",
+      20261224,
+    ]) {
+      await assertFails(
+        updateDoc(doc(owner, "orders/delivery"), { ...update, deliveryDate }),
+      );
+    }
+    await assertFails(
+      updateDoc(doc(client, "orders/delivery"), {
+        ...clientEdit(),
+        deliveryDate: "2026-12-24",
+      }),
+    );
+    await assertFails(
+      setDoc(doc(client, "orders/forged-delivery"), {
+        ...order(),
+        deliveryDate: "2026-12-24",
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(owner, "orders/delivery"), { ...update, deliveryDate: "" }),
+    );
+  });
+  it("permite gestionar diseños a administradores y los mantiene privados para clientes", async () => {
+    const owner = env.authenticatedContext("owner").firestore();
+    const client = env.authenticatedContext("client-a").firestore();
+    const ref = doc(owner, "designs/design-one");
+    await assertSucceeds(setDoc(ref, design()));
+    await assertSucceeds(getDoc(ref));
+    await assertSucceeds(getDocs(collection(owner, "designs")));
+    await assertSucceeds(
+      updateDoc(ref, {
+        backgroundPath: "designs/design-one/images/background.webp",
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(getDoc(doc(client, "designs/design-one")));
+    await assertFails(getDocs(collection(client, "designs")));
+    await assertFails(
+      setDoc(doc(client, "designs/design-two"), {
+        ...design("design-two"),
+        createdBy: "client-a",
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(client, "designs/design-one"), {
+        name: "Diseño ajeno",
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(deleteDoc(doc(client, "designs/design-one")));
+    await assertFails(
+      getDoc(
+        doc(env.unauthenticatedContext().firestore(), "designs/design-one"),
+      ),
+    );
+    await assertSucceeds(deleteDoc(ref));
+  });
+  it("valida las dimensiones y rutas de diseños y conserva su autoría", async () => {
+    const owner = env.authenticatedContext("owner").firestore();
+    const ref = doc(owner, "designs/design-one");
+    for (const change of [
+      { width: 0 },
+      { height: 1.5 },
+      { width: 20001 },
+      { printWidthMm: -1 },
+      { originalPath: "designs/another/images/original.png" },
+      { backgroundPath: "https://externo.example/background.png" },
+      {
+        fontAssets: [
+          { family: "Manrope", path: "designs/another/fonts/manrope.woff2" },
+        ],
+      },
+      { fontAssets: [null] },
+      { fontAssets: [{ family: 123, path: "designs/design-one/fonts/a.ttf" }] },
+      { fontAssets: [{ family: "Manrope", path: 123 }] },
+      { regions: Array.from({ length: 81 }, () => ({})) },
+      {
+        fontAssets: Array.from({ length: 13 }, () => ({
+          family: "A",
+          path: "designs/design-one/fonts/a.ttf",
+        })),
+      },
+      { apiKey: "no-secret-in-docs" },
+      { createdBy: "client-a" },
+    ]) {
+      await assertFails(setDoc(ref, { ...design(), ...change }));
+    }
+    await assertSucceeds(
+      setDoc(ref, {
+        ...design(),
+        regions: Array.from({ length: 80 }, () => ({})),
+        fontAssets: Array.from({ length: 12 }, (_, i) => ({
+          family: `Fuente ${i}`,
+          path: `designs/design-one/fonts/font-${i}.woff2`,
+        })),
+      }),
+    );
+    await assertFails(
+      updateDoc(ref, { createdBy: "client-a", updatedAt: serverTimestamp() }),
+    );
+    await assertFails(
+      updateDoc(ref, {
+        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       }),
     );

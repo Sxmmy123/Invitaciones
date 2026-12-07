@@ -123,9 +123,30 @@ Abrir o recargar el formulario también requiere conexión para comprobar cuál 
 
 Las revisiones de clientes y las constancias de lectura de cada administrador permanecen en Firestore aunque el administrador esté desconectado. Al regresar con conexión, la aplicación vuelve a comprobarlas y muestra los cambios que aún no ha reconocido.
 
-## Referencias
+## Diseños del administrador
+
+Las tarjetas de **Pedidos** muestran el solicitante, la cantidad confirmada (o solicitada) y la fecha de entrega. La fecha se define en el detalle administrativo del pedido. **Aplicar diseño** abre el módulo con ese cliente seleccionado.
+
+En **Diseños**, carga una hoja PNG/JPG/WebP de hasta 20 MB, pulsa **Detectar textos con IA**, revisa las zonas y guarda el modelo. Cada zona se vincula con un dato del formulario; varias zonas pueden usar el mismo dato. **Texto con varios datos** permite texto fijo y marcadores como `{{graduate}}`, `{{father}}`, `{{school}}`, `{{eventDate}}` o `{{sponsor1Name}}`. Las fechas se expresan en español. Los cambios concurrentes al mismo modelo se rechazan para evitar que un administrador sobrescriba a otro.
+
+La generación conserva la imagen de fondo a su resolución nativa y dibuja los datos en las zonas definidas. Una imagen terminada tiene el texto integrado en sus píxeles: una cobertura rectangular funciona sobre fondos uniformes, pero puede tapar decoraciones. La IA estima la fuente; no puede recuperar su archivo exacto de una imagen. La vista previa advierte sobre sustituciones de fuente, reducciones importantes y recortes. Para máxima fidelidad se admiten un fondo sin textos con las mismas dimensiones y fuentes TTF/OTF/WOFF/WOFF2 de hasta 5 MB. Siempre revisa antes de imprimir.
+
+**Generar invitación** prepara una vista previa del pedido vigente; **Exportar PNG** descarga la imagen y **Imprimir / Guardar PDF** abre la impresión al tamaño configurado en milímetros. Si el pedido cambia, la vista previa se invalida y debe generarse de nuevo.
+
+Los archivos se guardan en el bucket privado `invitacion-data.firebasestorage.app`, bajo `designs/{id}/images/` y `designs/{id}/fonts/`. Las reglas de Storage y Firestore admiten solo administradores. La cuenta de servicio de Storage necesita `roles/firebaserules.firestoreServiceAgent` para comprobar la pertenencia al equipo. Las descargas usan autenticación y CORS está limitado a los orígenes de la aplicación.
+
+La función callable **analyzeDesign** corre en `southamerica-east1`, exige Firebase Auth y membresía de administrador, valida el archivo real y limita los análisis a 4 por minuto y 40 por día por administrador. Solo recibe el modelo, sin los datos del pedido. Usa Responses API con `store:false` y `gpt-6.1-sol`; no redibuja la imagen. `OPENAI_API_KEY` reside exclusivamente en Secret Manager y se vincula a la función; nunca debe añadirse a Firestore, variables `VITE_*`, Git ni al navegador. Storage y Functions requieren Blaze, y los análisis consumen saldo de la API de OpenAI.
+
+Para desplegar el backend: `npm ci --prefix functions`, `npm --prefix functions test`, `npm --prefix functions run check` y `firebase deploy --only functions:analyzeDesign,storage,firestore:rules --project invitacion-data`. El parámetro no secreto `OPENAI_VISION_MODEL=gpt-6.1-sol` se configura en `functions/.env.invitacion-data` (ignorado por Git). La clave se configura con el flujo seguro de Secret Manager, sin pasar su valor en argumentos. La política de borrado automático de artefactos de compilación permanece desactivada: los de más de 14 días requieren revisión y confirmación antes de eliminarlos.
+
+Para probar ambas reglas localmente: `firebase emulators:exec --only firestore,storage --project demo-invita "npx vitest run tests/firestore.test.ts tests/storage.test.ts"`.
+
+## Documentación de los servicios
 
 - [Firebase: autenticación mediante correo y contraseña](https://firebase.google.com/docs/auth/web/password-auth)
 - [Firebase: persistencia del acceso](https://firebase.google.com/docs/auth/web/auth-state-persistence)
 - [Firebase: reglas y autenticación](https://firebase.google.com/docs/rules/rules-and-auth)
 - [Vite: requisitos y desarrollo](https://vite.dev/guide/)
+- [OpenAI: GPT 6.1 Sol](https://developers.openai.com/api/docs/models/gpt-6.1-sol)
+- [OpenAI: imágenes y visión](https://developers.openai.com/api/docs/guides/images-vision)
+- [Firebase: secretos en Functions](https://firebase.google.com/docs/functions/config-env)

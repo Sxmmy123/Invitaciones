@@ -96,6 +96,7 @@ export interface Order {
   depositCents: number;
   status: OrderStatus;
   adminNotes: string;
+  deliveryDate?: string;
   createdAt: { seconds: number } | null;
   updatedAt: { seconds: number } | null;
   clientRevision?: number;
@@ -139,6 +140,19 @@ export function financeValid(quantity: number, price: number, deposit: number) {
     Number.isInteger(deposit) &&
     deposit >= 0 &&
     deposit <= quantity * price
+  );
+}
+export function deliveryDateValid(value: string) {
+  if (value === "") return true;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]),
+    month = Number(match[2]),
+    day = Number(match[3]);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return (
+    year >= 1 && month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1]
   );
 }
 export const publicUrl = "https://sxmmy123.github.io/Invitaciones/#/nuevo";

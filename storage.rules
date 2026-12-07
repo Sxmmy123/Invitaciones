@@ -1,0 +1,31 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function admin() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid));
+    }
+    function validImage(fileName) {
+      return fileName.matches('[A-Za-z0-9_-]+[.](png|jpg|jpeg|webp)')
+        && request.resource.size > 0 && request.resource.size <= 20 * 1024 * 1024
+        && request.resource.contentType in ['image/png','image/jpeg','image/webp'];
+    }
+    function validFont(fileName) {
+      return request.resource.size > 0 && request.resource.size <= 5 * 1024 * 1024
+        && (
+          (fileName.matches('[A-Za-z0-9_-]+[.]woff') && request.resource.contentType in ['font/woff','application/font-woff'])
+          || (fileName.matches('[A-Za-z0-9_-]+[.]woff2') && request.resource.contentType in ['font/woff2','application/font-woff2'])
+          || (fileName.matches('[A-Za-z0-9_-]+[.]ttf') && request.resource.contentType in ['font/ttf','application/x-font-ttf','application/font-sfnt'])
+          || (fileName.matches('[A-Za-z0-9_-]+[.]otf') && request.resource.contentType in ['font/otf','application/x-font-opentype','application/vnd.ms-opentype'])
+        );
+    }
+    match /designs/{designId}/images/{fileName} {
+      allow read, delete: if admin();
+      allow create, update: if admin() && validImage(fileName);
+    }
+    match /designs/{designId}/fonts/{fileName} {
+      allow read, delete: if admin();
+      allow create, update: if admin() && validFont(fileName);
+    }
+  }
+}

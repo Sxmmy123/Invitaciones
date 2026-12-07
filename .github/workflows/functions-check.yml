@@ -1,0 +1,25 @@
+name: Check design analysis backend
+
+on:
+  push:
+    branches: [main]
+    paths: ["functions/**", ".github/workflows/functions-check.yml"]
+  pull_request:
+    paths: ["functions/**", ".github/workflows/functions-check.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci --prefix functions
+      - run: npm --prefix functions run check
+      - run: npm --prefix functions test

@@ -1,0 +1,17 @@
+{
+  "name": "invita-design-functions",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "node --test --test-isolation=none test/*.test.js",
+    "check": "node --check src/index.js && node --check src/analyze.js && node --check src/image.js && node --check src/openai.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0"
+  }
+}

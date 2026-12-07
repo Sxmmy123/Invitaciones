@@ -4,18 +4,24 @@ import { motion } from "motion/react";
 import {
   Check,
   ChevronRight,
-  ClipboardList,
   GraduationCap,
+  Palette,
   Plus,
   Search,
   SlidersHorizontal,
-  Wallet,
   UserRound,
 } from "lucide-react";
 import { useSession, useToast } from "./context";
 import { errorMessage, updateOrder, watchOrders } from "./services";
 import { money, statusLabels, totals, type Order } from "./model";
 import { Empty, Loading, Sheet } from "./ui";
+import "./admin-orders.css";
+
+function deliveryLabel(value?: string) {
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? value.split("-").reverse().join("/")
+    : "Por definir";
+}
 
 export function Orders({ adminView = false }: { adminView?: boolean }) {
   const { user, admin, loading, roleLoading } = useSession(),
@@ -99,22 +105,17 @@ export function Orders({ adminView = false }: { adminView?: boolean }) {
         .includes(search.toLowerCase()),
   );
   const current = orders.find((o) => o.id === selected);
-  const balances = orders.reduce((sum, o) => sum + totals(o).balance, 0);
   return (
     <>
       <div className="page-top page-heading">
         <div>
-          <span className="eyebrow">
-            {adminView ? "ESPACIO DE ADMINISTRACIÓN" : "TU HISTORIA, EN MARCHA"}
-          </span>
-          <h1>
-            {adminView
-              ? "Cada celebración cuenta."
-              : "Tus momentos especiales."}
-          </h1>
+          {!adminView && (
+            <span className="eyebrow">TU HISTORIA, EN MARCHA</span>
+          )}
+          <h1>{adminView ? "Pedidos" : "Tus momentos especiales."}</h1>
           <p className="page-description">
             {adminView
-              ? "Revisa los detalles. Acompaña cada pedido, de principio a fin."
+              ? "Selecciona un pedido para revisar sus datos y programar la entrega."
               : "Acompaña tu pedido y consulta los detalles de tu invitación."}
           </p>
         </div>
@@ -125,36 +126,6 @@ export function Orders({ adminView = false }: { adminView?: boolean }) {
           </Link>
         )}
       </div>
-      {adminView && (
-        <div className="stats-grid">
-          <div className="stat-card">
-            <span>
-              <ClipboardList size={18} />
-              Pedidos recibidos
-            </span>
-            <strong>{orders.length}</strong>
-            <small>Todas las celebraciones</small>
-          </div>
-          <div className="stat-card">
-            <span>
-              <GraduationCap size={18} />
-              Por revisar
-            </span>
-            <strong>
-              {orders.filter((o) => o.status === "received").length}
-            </strong>
-            <small>Esperando tu confirmación</small>
-          </div>
-          <div className="stat-card">
-            <span>
-              <Wallet size={18} />
-              Saldo por cobrar
-            </span>
-            <strong>{money(balances)}</strong>
-            <small>De pedidos con precio confirmado</small>
-          </div>
-        </div>
-      )}
       {!adminView && (
         <div className="banner">
           <UserRound size={23} strokeWidth={1.4} />
@@ -173,7 +144,7 @@ export function Orders({ adminView = false }: { adminView?: boolean }) {
             onClick={() => setStatus("all")}
             className={status === "all" ? "active" : ""}
           >
-            Todos <span>{orders.length}</span>
+            Todos
           </button>
           <button
             onClick={() => setStatus("received")}
@@ -244,7 +215,7 @@ export function Orders({ adminView = false }: { adminView?: boolean }) {
           )}
         </Empty>
       ) : (
-        <div className="order-grid">
+        <div className={"order-grid " + (adminView ? "admin-orders-grid" : "")}>
           {filtered.map((o) => (
             <div className="swipe-container" key={o.id}>
               <span className="swipe-hint">
@@ -258,37 +229,67 @@ export function Orders({ adminView = false }: { adminView?: boolean }) {
                   if (info.offset.x < -70) setSelected(o.id);
                 }}
                 onClick={() => setSelected(o.id)}
-                className="order-card"
+                className={
+                  "order-card " + (adminView ? "admin-order-card" : "")
+                }
               >
-                <div className="order-card-top">
-                  <span className="order-icon">
-                    <GraduationCap size={24} strokeWidth={1.3} />
-                  </span>
-                  <span className={"badge status-" + o.status}>
-                    {statusLabels[o.status]}
-                  </span>
-                </div>
-                <p className="order-code">{o.code}</p>
-                <h3>{o.details.graduate}</h3>
-                <p>{o.details.school}</p>
-                <div className="order-card-meta">
-                  <span>
-                    {o.confirmedQuantity ?? o.requestedQuantity} invitaciones
-                  </span>
-                  <span>{o.details.eventDate}</span>
-                </div>
-                <div className="order-card-bottom">
-                  <span>
-                    {adminView
-                      ? o.customerName
-                      : o.confirmedQuantity === null
-                        ? "Cantidad por confirmar"
-                        : totals(o).balance === 0
-                          ? "Pago completo"
-                          : "Saldo: " + money(totals(o).balance)}
-                  </span>
-                  <ChevronRight size={17} />
-                </div>
+                {adminView ? (
+                  <>
+                    <h3>{o.customerName}</h3>
+                    <dl className="admin-order-summary">
+                      <div>
+                        <dt>Cantidad</dt>
+                        <dd>
+                          {o.confirmedQuantity ?? o.requestedQuantity}{" "}
+                          invitaciones
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Fecha de entrega</dt>
+                        <dd>
+                          {o.deliveryDate ? (
+                            <time dateTime={o.deliveryDate}>
+                              {deliveryLabel(o.deliveryDate)}
+                            </time>
+                          ) : (
+                            "Por definir"
+                          )}
+                        </dd>
+                      </div>
+                    </dl>
+                  </>
+                ) : (
+                  <>
+                    <div className="order-card-top">
+                      <span className="order-icon">
+                        <GraduationCap size={24} strokeWidth={1.3} />
+                      </span>
+                      <span className={"badge status-" + o.status}>
+                        {statusLabels[o.status]}
+                      </span>
+                    </div>
+                    <p className="order-code">{o.code}</p>
+                    <h3>{o.details.graduate}</h3>
+                    <p>{o.details.school}</p>
+                    <div className="order-card-meta">
+                      <span>
+                        {o.confirmedQuantity ?? o.requestedQuantity}{" "}
+                        invitaciones
+                      </span>
+                      <span>{o.details.eventDate}</span>
+                    </div>
+                    <div className="order-card-bottom">
+                      <span>
+                        {o.confirmedQuantity === null
+                          ? "Cantidad por confirmar"
+                          : totals(o).balance === 0
+                            ? "Pago completo"
+                            : "Saldo: " + money(totals(o).balance)}
+                      </span>
+                      <ChevronRight size={17} />
+                    </div>
+                  </>
+                )}
               </motion.button>
             </div>
           ))}
@@ -345,7 +346,8 @@ function OrderDetails({
       o.confirmedQuantity ?? o.requestedQuantity,
     ),
     [price, setPrice] = useState(String(o.unitPriceCents / 100)),
-    [deposit, setDeposit] = useState(String(o.depositCents / 100));
+    [deposit, setDeposit] = useState(String(o.depositCents / 100)),
+    [deliveryDate, setDeliveryDate] = useState(o.deliveryDate || "");
   const previewTotal = Math.round(Number(price) * 100) * quantity,
     previewBalance = previewTotal - Math.round(Number(deposit) * 100);
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -360,8 +362,9 @@ function OrderDetails({
         depositCents: Math.round(Number(deposit) * 100),
         status: String(data.get("status")) as Order["status"],
         adminNotes: String(data.get("adminNotes")),
+        deliveryDate,
       });
-      toast("Pedido actualizado. El cliente ya puede ver los cambios.");
+      toast("Cantidad, entrega y pagos actualizados.");
       close();
     } catch (e) {
       setError(errorMessage(e));
@@ -431,12 +434,30 @@ function OrderDetails({
           </>
         )}
       </dl>
+      {adminView && (
+        <Link
+          className="button secondary full apply-design-button"
+          to={"/admin/disenos?pedido=" + encodeURIComponent(o.id)}
+        >
+          <Palette size={18} />
+          Aplicar diseño
+        </Link>
+      )}
       {adminView ? (
         <form className="finance-form" onSubmit={submit}>
           <div className="form-divider">
             <span>CONFIRMACIÓN Y PAGOS</span>
           </div>
           <div className="form-grid">
+            <label>
+              Fecha de entrega
+              <input
+                type="date"
+                name="deliveryDate"
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+              />
+            </label>
             <label>
               Cantidad confirmada
               <input

@@ -24,6 +24,7 @@ import {
 } from "firebase/firestore";
 import {
   financeValid,
+  deliveryDateValid,
   invitationSchema,
   type Admin,
   type Invitation,
@@ -317,6 +318,7 @@ export async function updateOrder(
     depositCents: number;
     status: OrderStatus;
     adminNotes: string;
+    deliveryDate: string;
   },
 ) {
   if (!navigator.onLine)
@@ -331,6 +333,8 @@ export async function updateOrder(
     throw new Error(
       "Revisa la cantidad y los importes. El adelanto no puede superar el total.",
     );
+  if (!deliveryDateValid(changes.deliveryDate))
+    throw new Error("Selecciona una fecha de entrega válida.");
   await updateDoc(doc(db, "orders", id), {
     ...changes,
     updatedAt: serverTimestamp(),

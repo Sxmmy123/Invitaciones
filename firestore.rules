@@ -15,6 +15,46 @@ service cloud.firestore {
       return phone is string && phone.size() >= 7 && phone.size() <= 24
         && phone.matches('([+()\\s-]*[0-9]){7,15}[+()\\s-]*');
     }
+    function calendarDate(value) {
+      let parts = value.split('-');
+      let year = int(parts[0]);
+      let month = int(parts[1]);
+      let day = int(parts[2]);
+      let leapYear = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+      let days = month == 2 ? (leapYear ? 29 : 28) : (month in [4,6,9,11] ? 30 : 31);
+      return year >= 1 && month >= 1 && month <= 12 && day >= 1 && day <= days;
+    }
+    function validDeliveryDate(value) {
+      return value is string && (value == '' || (value.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && calendarDate(value)));
+    }
+    function designImagePath(path, id) {
+      return path is string && path.matches('designs/' + id + '/images/[A-Za-z0-9_-]+[.](png|jpg|jpeg|webp)');
+    }
+    function designFontAt(fonts, index, id) {
+      return fonts.size() <= index || (
+        fonts[index].keys().hasOnly(['family','path'])
+        && fonts[index].family.matches('(?s).{1,100}')
+        && fonts[index].path.matches('designs/' + id + '/fonts/[A-Za-z0-9_-]+[.](woff|woff2|ttf|otf)')
+      );
+    }
+    function validDesign(d, id) {
+      return id.matches('[A-Za-z0-9_-]{1,100}')
+        && d.keys().hasOnly(['name','width','height','printWidthMm','printHeightMm','backgroundPath','originalPath','fontAssets','regions','createdBy','createdAt','updatedAt'])
+        && stringMax(d.name,120) && d.name.size() >= 3
+        && d.width is int && d.width > 0 && d.width <= 20000
+        && d.height is int && d.height > 0 && d.height <= 20000
+        && (d.printWidthMm is int || d.printWidthMm is float) && d.printWidthMm > 0 && d.printWidthMm <= 2000
+        && (d.printHeightMm is int || d.printHeightMm is float) && d.printHeightMm > 0 && d.printHeightMm <= 2000
+        && designImagePath(d.originalPath,id)
+        && (d.backgroundPath == '' || designImagePath(d.backgroundPath,id))
+        && d.regions is list && d.regions.size() <= 80
+        && d.fontAssets is list && d.fontAssets.size() <= 12
+        && designFontAt(d.fontAssets,0,id) && designFontAt(d.fontAssets,1,id) && designFontAt(d.fontAssets,2,id)
+        && designFontAt(d.fontAssets,3,id) && designFontAt(d.fontAssets,4,id) && designFontAt(d.fontAssets,5,id)
+        && designFontAt(d.fontAssets,6,id) && designFontAt(d.fontAssets,7,id) && designFontAt(d.fontAssets,8,id)
+        && designFontAt(d.fontAssets,9,id) && designFontAt(d.fontAssets,10,id) && designFontAt(d.fontAssets,11,id)
+        && d.createdBy is string && d.createdAt is timestamp && d.updatedAt is timestamp;
+    }
     function validProfile(profile) {
       let kind = profile.get('kind', 'team');
       return profile.keys().hasOnly(['name','email','phone','kind','enabled','createdAt'])
@@ -120,7 +160,7 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time
         && validDetails(request.resource.data.details);
       allow update: if admin()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confirmedQuantity','unitPriceCents','depositCents','status','adminNotes','updatedAt'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confirmedQuantity','unitPriceCents','depositCents','status','adminNotes','deliveryDate','updatedAt'])
         && request.resource.data.confirmedQuantity is int
         && request.resource.data.confirmedQuantity > 0 && request.resource.data.confirmedQuantity <= 10000
         && request.resource.data.unitPriceCents is int && request.resource.data.unitPriceCents >= 0 && request.resource.data.unitPriceCents <= 1000000
@@ -128,6 +168,7 @@ service cloud.firestore {
         && request.resource.data.depositCents <= request.resource.data.confirmedQuantity * request.resource.data.unitPriceCents
         && request.resource.data.status in ['received','confirmed','production','ready','delivered']
         && stringMax(request.resource.data.adminNotes,1500)
+        && validDeliveryDate(request.resource.data.get('deliveryDate', ''))
         && request.resource.data.updatedAt == request.time;
       allow update: if activeProfile() && resource.data.ownerId == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['details','customerName','phone','requestedQuantity','updatedAt','clientRevision','clientEditedAt'])
@@ -140,6 +181,16 @@ service cloud.firestore {
         && request.resource.data.clientEditedAt == request.time
         && request.resource.data.updatedAt == request.time;
       allow delete: if false;
+    }
+    match /designs/{id} {
+      allow read, delete: if admin();
+      allow create: if admin() && validDesign(request.resource.data,id)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+      allow update: if admin() && validDesign(request.resource.data,id)
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
     }
   }
 }

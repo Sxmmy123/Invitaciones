@@ -10,6 +10,7 @@ import {
 } from "react-router-dom";
 import {
   LayoutDashboard,
+  Images,
   LogOut,
   Menu,
   MoreHorizontal,
@@ -28,6 +29,7 @@ import ClientInvitation from "./ClientInvitation";
 import ClientEditNotifications from "./ClientEditNotifications";
 import { Orders } from "./Orders";
 import { NoAccess, QrPage, UserManagement } from "./Admin";
+import Designs from "./Designs";
 
 export default function App() {
   const {
@@ -172,6 +174,7 @@ export default function App() {
   if (!admin) return entry(<NoAccess />);
   const links = [
     { to: "/admin", label: "Pedidos", icon: LayoutDashboard, end: true },
+    { to: "/admin/disenos", label: "Diseños", icon: Images },
     { to: "/admin/usuarios", label: "Usuarios y equipo", icon: Users },
     { to: "/admin/qr", label: "Código QR", icon: QrCode },
   ];
@@ -180,7 +183,9 @@ export default function App() {
       ? "Usuarios y equipo"
       : location.pathname === "/admin/qr"
         ? "Código QR"
-        : "Pedidos";
+        : location.pathname === "/admin/disenos"
+          ? "Diseños"
+          : "Pedidos";
   const sidebar = (
     <>
       <div className="brand-link">
@@ -253,6 +258,7 @@ export default function App() {
         <main className="main-content">
           <Routes>
             <Route path="/admin" element={<Orders adminView />} />
+            <Route path="/admin/disenos" element={<Designs />} />
             <Route path="/admin/usuarios" element={<UserManagement />} />
             <Route path="/admin/qr" element={<QrPage />} />
             <Route
