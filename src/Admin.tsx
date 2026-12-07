@@ -301,7 +301,7 @@ export function QrPage() {
             Apunta la cámara de tu celular al código
             <br />y cuéntanos los detalles de tu invitación.
           </small>
-          <span className="qr-url">invitacion-data.web.app</span>
+          <span className="qr-url">sxmmy123.github.io/Invitaciones</span>
         </div>
         <div className="qr-instructions">
           <span className="section-icon">

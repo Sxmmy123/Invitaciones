@@ -132,4 +132,4 @@ export function financeValid(quantity: number, price: number, deposit: number) {
     deposit <= quantity * price
   );
 }
-export const publicUrl = "https://invitacion-data.web.app/#/nuevo";
+export const publicUrl = "https://sxmmy123.github.io/Invitaciones/#/nuevo";

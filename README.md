@@ -4,29 +4,29 @@ PWA responsive para pedidos de invitaciones de graduación, conectada al proyect
 
 ## Accesos
 
-- Clientes y QR general: https://invitacion-data.web.app/#/nuevo
-- Pedidos del cliente: https://invitacion-data.web.app/#/pedidos
-- Ingreso de administración: https://invitacion-data.web.app/#/admin/ingresar
-- Panel de pedidos: https://invitacion-data.web.app/#/admin
-- Usuarios y equipo: https://invitacion-data.web.app/#/admin/usuarios
-- QR imprimible: https://invitacion-data.web.app/#/admin/qr
+- Clientes y QR general: https://sxmmy123.github.io/Invitaciones/#/nuevo
+- Pedidos del cliente: https://sxmmy123.github.io/Invitaciones/#/pedidos
+- Ingreso de administración: https://sxmmy123.github.io/Invitaciones/#/admin/ingresar
+- Panel de pedidos: https://sxmmy123.github.io/Invitaciones/#/admin
+- Usuarios y equipo: https://sxmmy123.github.io/Invitaciones/#/admin/usuarios
+- QR imprimible: https://sxmmy123.github.io/Invitaciones/#/admin/qr
 
 ## Tecnologías
 
-| Tecnología                   | Función                                                           |
-| ---------------------------- | ----------------------------------------------------------------- |
-| React 19 + TypeScript + Vite | Aplicación web y compilación estática                             |
-| Firebase Authentication      | Sesiones anónimas, correo/contraseña y persistencia del acceso    |
-| Cloud Firestore              | Pedidos, perfiles y permisos, con actualizaciones en tiempo real  |
-| React Hook Form + Zod        | Formulario por pasos y validación                                 |
-| Motion + Radix Dialog        | Animaciones, tarjetas deslizables y paneles accesibles            |
-| CSS responsive + Lucide      | Sidebar, navegación inferior, botones, estados y adaptación móvil |
-| vite-plugin-pwa + Workbox    | Instalación, caché de la aplicación y aviso de actualización      |
-| QRCode                       | Exportación PNG/SVG e impresión del QR general                    |
-| Vitest + Firebase Emulator   | Pruebas de cálculo, validación y reglas                           |
-| Firebase Hosting             | HTTPS, archivos estáticos y despliegue                            |
+| Tecnología                    | Función                                                           |
+| ----------------------------- | ----------------------------------------------------------------- |
+| React 19 + TypeScript + Vite  | Aplicación web y compilación estática                             |
+| Firebase Authentication       | Sesiones anónimas, correo/contraseña y persistencia del acceso    |
+| Cloud Firestore               | Pedidos, perfiles y permisos, con actualizaciones en tiempo real  |
+| React Hook Form + Zod         | Formulario por pasos y validación                                 |
+| Motion + Radix Dialog         | Animaciones, tarjetas deslizables y paneles accesibles            |
+| CSS responsive + Lucide       | Sidebar, navegación inferior, botones, estados y adaptación móvil |
+| vite-plugin-pwa + Workbox     | Instalación, caché de la aplicación y aviso de actualización      |
+| QRCode                        | Exportación PNG/SVG e impresión del QR general                    |
+| Vitest + Firebase Emulator    | Pruebas de cálculo, validación y reglas                           |
+| GitHub Pages + GitHub Actions | HTTPS, compilación y publicación automática de la PWA             |
 
-Esta aplicación no necesita un servidor propio ni SSR. Firebase Hosting sirve la PWA y Firebase controla la autenticación y el acceso a los datos.
+Esta aplicación no necesita un servidor propio ni SSR. GitHub Pages sirve la PWA y Firebase controla la autenticación y el acceso a los datos.
 
 ## Flujo
 
@@ -72,14 +72,19 @@ npm run test:rules
 
 Las pruebas de reglas solo usan el proyecto local `demo-invita` y se omiten en `npm test` si no hay un emulador iniciado. `npm run test:rules` ejecuta las pruebas de aislamiento, integridad de importes y asignación de permisos en el emulador.
 
-## Publicación
+## Publicación en GitHub Pages
+
+Cada cambio en `main` ejecuta `.github/workflows/pages.yml`: instala las dependencias, comprueba el formulario, compila la PWA y publica `dist` en https://sxmmy123.github.io/Invitaciones/. La fuente de GitHub Pages debe ser **GitHub Actions**.
+
+Para generar esa misma compilación localmente:
 
 ```sh
-firebase login
-npm run deploy
+npm run build:github
 ```
 
-Firebase Authentication debe tener habilitados los proveedores **Anónimo** y **Correo/contraseña**. Los dominios `localhost`, `invitacion-data.web.app` e `invitacion-data.firebaseapp.com` deben estar autorizados. La base `(default)` de Firestore usa la ubicación `southamerica-east1`.
+Firebase Authentication debe tener habilitados los proveedores **Anónimo** y **Correo/contraseña**. Los dominios `localhost`, `invitacion-data.web.app`, `invitacion-data.firebaseapp.com` y `sxmmy123.github.io` deben estar autorizados. La base `(default)` de Firestore usa la ubicación `southamerica-east1`.
+
+El comando `npm run build` conserva la compilación para la raíz de Firebase Hosting; `npm run deploy` sigue disponible para ese alojamiento. `npm run build:github` utiliza `/Invitaciones/` como base, scope y punto de inicio de la PWA. El QR general apunta a GitHub Pages.
 
 El sitio y el QR son públicos; las lecturas y modificaciones de datos están protegidas por `firestore.rules`. En el módulo **Usuarios y equipo**, busca el correo de una cuenta ya registrada y confirma su acceso para añadir otro administrador.
 
