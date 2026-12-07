@@ -1,18 +1,29 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDocFromServer,
   onSnapshot,
   runTransaction,
   serverTimestamp,
+  updateDoc,
 } from "firebase/firestore";
-import { getStorage, ref, uploadBytes, getBlob } from "firebase/storage";
+import {
+  deleteObject,
+  getStorage,
+  getBlob,
+  listAll,
+  ref,
+  uploadBytes,
+  type StorageReference,
+} from "firebase/storage";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { app, auth, db } from "./firebase";
 import {
   designSchema,
   textRegionSchema,
   type DesignTemplate,
+  type DesignUsage,
   type TextRegion,
 } from "./design-model";
 import { z } from "zod";
@@ -21,6 +32,10 @@ const storage = getStorage(app);
 storage.maxOperationRetryTime = 45_000;
 storage.maxUploadRetryTime = 90_000;
 const functions = getFunctions(app, "southamerica-east1");
+function validateDesignId(id: string) {
+  if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(id))
+    throw new Error("Selecciona un diseño válido.");
+}
 export function watchDesigns(
   next: (designs: DesignTemplate[]) => void,
   error: (e: Error) => void,
@@ -40,7 +55,11 @@ export async function uploadDesignAsset(
   id: string,
   file: File,
   kind: "images" | "fonts",
+  fileName?: string,
 ) {
+  validateDesignId(id);
+  if (!["images", "fonts"].includes(kind))
+    throw new Error("Selecciona un diseño válido para subir el archivo.");
   const ext = file.name.split(".").pop()?.toLowerCase() || "";
   const types: Record<string, string> =
     kind === "images"
@@ -66,7 +85,13 @@ export async function uploadDesignAsset(
         ? "Usa PNG, JPG o WebP de hasta 20 MB."
         : "Usa una fuente TTF, OTF, WOFF o WOFF2 de hasta 5 MB.",
     );
-  const path = `designs/${id}/${kind}/${crypto.randomUUID()}.${ext}`;
+  if (
+    fileName !== undefined &&
+    (typeof fileName !== "string" ||
+      !new RegExp(`^[A-Za-z0-9_-]+\\.${ext}$`).test(fileName))
+  )
+    throw new Error("El nombre del archivo no es válido para este diseño.");
+  const path = `designs/${id}/${kind}/${fileName ?? `${crypto.randomUUID()}.${ext}`}`;
   await uploadBytes(ref(storage, path), file, { contentType: types[ext] });
   return path;
 }
@@ -137,6 +162,8 @@ export async function saveDesign(
     }
     if (!current.exists())
       throw new Error("El diseño ya no existe. Recarga la lista de diseños.");
+    if (current.data().deleting === true)
+      throw new Error("Este diseño se está eliminando y no admite cambios.");
     if (!designVersionsMatch(design.updatedAt, current.data().updatedAt))
       throw new Error(
         "El diseño cambió en otra sesión. Recarga el diseño antes de guardar tus cambios.",
@@ -149,6 +176,88 @@ export async function saveDesign(
       "El diseño ya no está disponible. Recarga la lista de diseños.",
     );
   return { ...saved.data(), id: saved.id } as DesignTemplate;
+}
+export async function deleteDesign(designId: string): Promise<void> {
+  validateDesignId(designId);
+  if (!auth.currentUser)
+    throw new Error("Ingresa como administrador para eliminar el diseño.");
+  const designRef = doc(db, "designs", designId);
+  const current = await getDocFromServer(designRef);
+  if (!current.exists()) return;
+  if (current.data().deleting !== true)
+    await updateDoc(designRef, { deleting: true });
+
+  const folders = ["images", "fonts"].map(
+    (folder) => `designs/${designId}/${folder}/`,
+  );
+  const listings = await Promise.allSettled(
+    folders.map((folder) => listAll(ref(storage, folder))),
+  );
+  const assets: StorageReference[] = [];
+  const listingErrors: unknown[] = [];
+  listings.forEach((result, index) => {
+    if (result.status === "rejected") {
+      listingErrors.push(result.reason);
+      return;
+    }
+    if (result.value.prefixes.length)
+      listingErrors.push(
+        new Error(
+          "El diseño contiene carpetas inesperadas. Contacta al equipo para revisarlo.",
+        ),
+      );
+    for (const asset of result.value.items) {
+      const name = asset.fullPath.slice(folders[index].length);
+      if (
+        !asset.fullPath.startsWith(folders[index]) ||
+        !name ||
+        name.includes("/")
+      )
+        listingErrors.push(
+          new Error("No se pudo verificar la ruta de un archivo del diseño."),
+        );
+      else assets.push(asset);
+    }
+  });
+  if (listingErrors.length) throw listingErrors[0];
+
+  const deletions = await Promise.allSettled(
+    assets.map((asset) => deleteObject(asset)),
+  );
+  const failed = deletions.filter(
+    (result): result is PromiseRejectedResult =>
+      result.status === "rejected" &&
+      (result.reason as { code?: string })?.code !== "storage/object-not-found",
+  );
+  if (failed.length)
+    throw new Error(
+      `No se pudieron eliminar ${failed.length} archivos. Vuelve a intentar la eliminación. ${designError(failed[0].reason)}`,
+    );
+  await deleteDoc(designRef);
+}
+
+export function watchDesignUsage(
+  designId: string,
+  next: (usage: DesignUsage[]) => void,
+  error: (e: Error) => void,
+) {
+  validateDesignId(designId);
+  return onSnapshot(
+    collection(db, "designUsage", designId, "orders"),
+    (snapshot) =>
+      next(
+        snapshot.docs
+          .map(
+            (entry) => ({ ...entry.data(), orderId: entry.id }) as DesignUsage,
+          )
+          .sort(
+            (a, b) =>
+              (b.usedAt?.seconds ?? 0) - (a.usedAt?.seconds ?? 0) ||
+              (b.usedAt?.nanoseconds ?? 0) - (a.usedAt?.nanoseconds ?? 0),
+          ),
+      ),
+    error,
+  );
 }
 export async function analyzeDesign(id: string): Promise<TextRegion[]> {
   const result = await httpsCallable<

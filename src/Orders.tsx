@@ -437,10 +437,10 @@ function OrderDetails({
       {adminView && (
         <Link
           className="button secondary full apply-design-button"
-          to={"/admin/disenos?pedido=" + encodeURIComponent(o.id)}
+          to={"/admin/pedidos/" + encodeURIComponent(o.id) + "/diseno"}
         >
           <Palette size={18} />
-          Aplicar diseño
+          Imagen final
         </Link>
       )}
       {adminView ? (

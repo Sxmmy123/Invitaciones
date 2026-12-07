@@ -30,6 +30,7 @@ import ClientEditNotifications from "./ClientEditNotifications";
 import { Orders } from "./Orders";
 import { NoAccess, QrPage, UserManagement } from "./Admin";
 import Designs from "./Designs";
+import OrderDesignStudio from "./OrderDesignStudio";
 
 export default function App() {
   const {
@@ -185,7 +186,9 @@ export default function App() {
         ? "Código QR"
         : location.pathname === "/admin/disenos"
           ? "Diseños"
-          : "Pedidos";
+          : location.pathname.startsWith("/admin/pedidos/")
+            ? "Imagen final"
+            : "Pedidos";
   const sidebar = (
     <>
       <div className="brand-link">
@@ -198,7 +201,13 @@ export default function App() {
             key={to}
             to={to}
             end={end}
-            className={({ isActive }) => (isActive ? "active" : "")}
+            className={({ isActive }) =>
+              isActive ||
+              (to === "/admin" &&
+                location.pathname.startsWith("/admin/pedidos/"))
+                ? "active"
+                : ""
+            }
           >
             <Icon size={20} strokeWidth={2} />
             {label}
@@ -259,6 +268,10 @@ export default function App() {
           <Routes>
             <Route path="/admin" element={<Orders adminView />} />
             <Route path="/admin/disenos" element={<Designs />} />
+            <Route
+              path="/admin/pedidos/:id/diseno"
+              element={<OrderDesignStudio />}
+            />
             <Route path="/admin/usuarios" element={<UserManagement />} />
             <Route path="/admin/qr" element={<QrPage />} />
             <Route

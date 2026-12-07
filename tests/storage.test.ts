@@ -7,7 +7,13 @@ import {
 } from "@firebase/rules-unit-testing";
 import { readFileSync } from "node:fs";
 import { doc, setDoc } from "firebase/firestore";
-import { deleteObject, getMetadata, ref, uploadBytes } from "firebase/storage";
+import {
+  deleteObject,
+  getMetadata,
+  listAll,
+  ref,
+  uploadBytes,
+} from "firebase/storage";
 
 const suite =
   process.env.FIRESTORE_EMULATOR_HOST &&
@@ -122,5 +128,89 @@ suite("Archivos privados de diseños", () => {
         contentType: "font/woff2",
       }),
     );
+  });
+  it("mantiene la imagen final del pedido privada e inmutable y acepta solo PNG de hasta veinte megabytes", async () => {
+    const owner = env.authenticatedContext("owner").storage();
+    const client = env.authenticatedContext("client").storage();
+    const path = "orders/order-one/artwork/final-one.png";
+    await assertSucceeds(
+      uploadBytes(ref(owner, path), bytes, { contentType: "image/png" }),
+    );
+    await assertSucceeds(getMetadata(ref(owner, path)));
+    await assertFails(getMetadata(ref(client, path)));
+    await assertFails(
+      getMetadata(ref(env.unauthenticatedContext().storage(), path)),
+    );
+    await assertFails(
+      uploadBytes(ref(client, "orders/order-one/artwork/client.png"), bytes, {
+        contentType: "image/png",
+      }),
+    );
+    await assertFails(
+      uploadBytes(ref(owner, path), bytes, { contentType: "image/png" }),
+    );
+    await assertFails(deleteObject(ref(owner, path)));
+    await assertFails(
+      uploadBytes(ref(owner, "orders/order-one/artwork/final-two.jpg"), bytes, {
+        contentType: "image/jpeg",
+      }),
+    );
+    await assertFails(
+      uploadBytes(ref(owner, "orders/order-one/artwork/final-two.png"), bytes, {
+        contentType: "image/jpeg",
+      }),
+    );
+    await assertFails(
+      uploadBytes(
+        ref(owner, "orders/order-one/artwork/too-large.png"),
+        new Uint8Array(20 * 1024 * 1024 + 1),
+        { contentType: "image/png" },
+      ),
+    );
+  });
+  it("permite listar archivos al equipo y detiene nuevas cargas mientras se elimina un diseño", async () => {
+    const ownerContext = env.authenticatedContext("owner");
+    const owner = ownerContext.storage();
+    const imageFolder = "designs/design-one/images";
+    const fontFolder = "designs/design-one/fonts";
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "designs/design-one"), {
+        deleting: false,
+      });
+    });
+    await assertSucceeds(
+      uploadBytes(ref(owner, imagePath), bytes, { contentType: "image/png" }),
+    );
+    await assertSucceeds(
+      uploadBytes(ref(owner, `${fontFolder}/font.woff2`), bytes, {
+        contentType: "font/woff2",
+      }),
+    );
+    await assertSucceeds(listAll(ref(owner, imageFolder)));
+    await assertSucceeds(listAll(ref(owner, fontFolder)));
+    await assertFails(
+      listAll(ref(env.authenticatedContext("client").storage(), imageFolder)),
+    );
+    await assertSucceeds(
+      setDoc(doc(ownerContext.firestore(), "designs/design-one"), {
+        deleting: true,
+      }),
+    );
+    await assertFails(
+      uploadBytes(ref(owner, `${imageFolder}/new.png`), bytes, {
+        contentType: "image/png",
+      }),
+    );
+    await assertFails(
+      uploadBytes(ref(owner, imagePath), bytes, { contentType: "image/png" }),
+    );
+    await assertFails(
+      uploadBytes(ref(owner, `${fontFolder}/new.woff2`), bytes, {
+        contentType: "font/woff2",
+      }),
+    );
+    await assertSucceeds(listAll(ref(owner, imageFolder)));
+    await assertSucceeds(deleteObject(ref(owner, imagePath)));
+    await assertSucceeds(deleteObject(ref(owner, `${fontFolder}/font.woff2`)));
   });
 });

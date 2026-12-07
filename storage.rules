@@ -19,13 +19,27 @@ service firebase.storage {
           || (fileName.matches('[A-Za-z0-9_-]+[.]otf') && request.resource.contentType in ['font/otf','application/x-font-opentype','application/vnd.ms-opentype'])
         );
     }
+    function designAcceptsUploads(designId) {
+      return !firestore.exists(/databases/(default)/documents/designs/$(designId))
+        || firestore.get(/databases/(default)/documents/designs/$(designId)).data.get('deleting',false) != true;
+    }
+    match /designs/{designId}/{folder} {
+      allow list: if admin() && folder in ['images','fonts'];
+    }
     match /designs/{designId}/images/{fileName} {
       allow read, delete: if admin();
-      allow create, update: if admin() && validImage(fileName);
+      allow create, update: if admin() && designAcceptsUploads(designId) && validImage(fileName);
     }
     match /designs/{designId}/fonts/{fileName} {
       allow read, delete: if admin();
-      allow create, update: if admin() && validFont(fileName);
+      allow create, update: if admin() && designAcceptsUploads(designId) && validFont(fileName);
+    }
+    match /orders/{orderId}/artwork/{fileName} {
+      allow read: if admin();
+      allow create: if resource == null && admin() && fileName.matches('[A-Za-z0-9_-]+[.]png')
+        && request.resource.size > 0 && request.resource.size <= 20 * 1024 * 1024
+        && request.resource.contentType == 'image/png';
+      allow update, delete: if false;
     }
   }
 }

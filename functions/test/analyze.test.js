@@ -138,6 +138,23 @@ test("callable input rejects URLs, paths and additional client-controlled proper
   );
 });
 
+test("a design pending deletion never reaches image download or paid analysis", async () => {
+  const analyze = createAnalyzeDesign({
+    authorizeAndConsume: async () => {},
+    getDesign: async () => ({
+      deleting: true,
+      originalPath: "designs/one/images/original.png",
+    }),
+    downloadImage: async () =>
+      assert.fail("must not download a deleting design"),
+    detect: async () => assert.fail("must not analyze a deleting design"),
+  });
+  await assert.rejects(
+    analyze({ auth: { uid: "admin" }, data: { designId: "one" } }),
+    { code: "failed-precondition" },
+  );
+});
+
 test("object paths stay inside the selected design image folder", () => {
   for (const path of [
     undefined,

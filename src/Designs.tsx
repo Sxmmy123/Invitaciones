@@ -1,1052 +1,787 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, Navigate } from "react-router-dom";
 import {
-  ArrowLeft,
-  Download,
+  Check,
+  ImageOff,
   ImagePlus,
-  Plus,
-  Printer,
-  Save,
-  ScanText,
+  RotateCcw,
+  Search,
   Trash2,
   Upload,
-  X,
 } from "lucide-react";
-import { useSession, useToast } from "./context";
-import { watchOrders } from "./services";
-import type { Order } from "./model";
+import { useSession } from "./context";
 import { Empty, Loading, Sheet } from "./ui";
+import type { DesignTemplate, DesignUsage } from "./design-model";
 import {
-  designFields,
-  designSchema,
-  newTextRegion,
-  resolveRegionText,
-  type DesignTemplate,
-  type TextRegion,
-} from "./design-model";
-import {
-  analyzeDesign,
+  deleteDesign,
   designError,
   loadDesignAsset,
   saveDesign,
   uploadDesignAsset,
   watchDesigns,
+  watchDesignUsage,
 } from "./design-services";
-import { downloadDesignPng, printDesign, renderDesign } from "./design-render";
-import "./designs.css";
+import "./design-library.css";
 
-async function imageSize(file: Blob) {
-  const image = await createImageBitmap(file);
-  const size = { width: image.width, height: image.height };
-  image.close();
+type UploadStatus =
+  "waiting" | "validating" | "uploading" | "saving" | "saved" | "error";
+type ImageSize = { width: number; height: number };
+type SortOrder = "used" | "recent" | "name";
+type UploadItem = {
+  id: string;
+  file: File;
+  name: string;
+  status: UploadStatus;
+  error: string;
+  size?: ImageSize;
+  originalPath?: string;
+};
+const uploadLabels: Record<UploadStatus, string> = {
+  waiting: "En espera",
+  validating: "Validando",
+  uploading: "Subiendo",
+  saving: "Guardando",
+  saved: "Guardada",
+  error: "No se pudo guardar",
+};
+
+async function imageSize(file: File): Promise<ImageSize> {
+  const extension = file.name.split(".").pop()?.toLowerCase();
   if (
+    !["png", "jpg", "jpeg", "webp"].includes(extension || "") ||
+    (file.type &&
+      !["image/png", "image/jpeg", "image/webp"].includes(file.type))
+  )
+    throw new Error("Usa una imagen PNG, JPG o WebP.");
+  if (!file.size || file.size > 20 * 1024 * 1024)
+    throw new Error(
+      "La imagen debe tener contenido y pesar como máximo 20 MB.",
+    );
+  let size: ImageSize;
+  if (typeof createImageBitmap === "function") {
+    let image: ImageBitmap;
+    try {
+      image = await createImageBitmap(file);
+    } catch {
+      throw new Error(
+        "No se pudo abrir la imagen. Comprueba que el archivo no esté dañado.",
+      );
+    }
+    try {
+      size = { width: image.width, height: image.height };
+    } finally {
+      image.close();
+    }
+  } else {
+    const url = URL.createObjectURL(file);
+    try {
+      size = await new Promise<ImageSize>((resolve, reject) => {
+        const image = new Image();
+        image.onload = () =>
+          resolve({ width: image.naturalWidth, height: image.naturalHeight });
+        image.onerror = () =>
+          reject(
+            new Error(
+              "No se pudo abrir la imagen. Comprueba que el archivo no esté dañado.",
+            ),
+          );
+        image.src = url;
+      });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  if (
+    !size.width ||
+    !size.height ||
     size.width > 20000 ||
     size.height > 20000 ||
     size.width * size.height > 40_000_000
   )
     throw new Error(
-      "La imagen es demasiado grande. Usa hasta 40 megapíxeles y 20 000 px por lado.",
+      "Usa una imagen de hasta 40 megapíxeles y 20 000 px por lado.",
     );
   return size;
 }
-function useAsset(path: string) {
+
+function imageName(file: File) {
+  const name = file.name.replace(/\.[^.]+$/, "").trim();
+  return (name.length >= 3 ? name : `Imagen ${name || "sin nombre"}`).slice(
+    0,
+    120,
+  );
+}
+
+function useAsset(path: string, enabled = true) {
+  const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState({ url: "", error: "" });
   useEffect(() => {
     let active = true,
       url = "";
     setState({ url: "", error: "" });
-    if (path)
+    if (path && enabled)
       loadDesignAsset(path)
         .then((blob) => {
           url = URL.createObjectURL(blob);
           if (active) setState({ url, error: "" });
           else URL.revokeObjectURL(url);
         })
-        .catch((e) => {
-          if (active) setState({ url: "", error: designError(e) });
+        .catch((error) => {
+          if (active) setState({ url: "", error: designError(error) });
         });
     return () => {
       active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [path]);
-  return state;
+  }, [path, enabled, attempt]);
+  return { ...state, retry: () => setAttempt((value) => value + 1) };
 }
+
 function DesignCard({
   design,
   open,
+  confirmDelete,
+  deleting,
+  deleteBusy,
 }: {
   design: DesignTemplate;
   open: () => void;
+  confirmDelete: () => void;
+  deleting: boolean;
+  deleteBusy: boolean;
 }) {
-  const asset = useAsset(design.backgroundPath || design.originalPath);
+  const card = useRef<HTMLButtonElement>(null);
+  const [visible, setVisible] = useState(
+    typeof IntersectionObserver === "undefined",
+  );
+  useEffect(() => {
+    if (visible || !card.current || typeof IntersectionObserver === "undefined")
+      return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "300px" },
+    );
+    observer.observe(card.current);
+    return () => observer.disconnect();
+  }, [visible]);
+  const asset = useAsset(design.originalPath, visible);
   return (
-    <button className="design-card" onClick={open}>
-      <div className="design-thumbnail">
-        {asset.url ? (
-          <img src={asset.url} alt="" loading="lazy" />
-        ) : (
-          <ImagePlus size={30} />
-        )}
+    <article className="library-card">
+      <button
+        ref={card}
+        type="button"
+        className="library-card-open"
+        onClick={open}
+        disabled={deleting || !!design.deleting}
+        aria-label={`Ver imagen ${design.name}`}
+      >
+        <span className="library-thumbnail">
+          {asset.url ? (
+            <img src={asset.url} alt="" loading="lazy" />
+          ) : asset.error ? (
+            <ImageOff size={30} aria-hidden="true" />
+          ) : (
+            <ImagePlus size={30} aria-hidden="true" />
+          )}
+        </span>
+        <strong>{design.name}</strong>
+      </button>
+      <div className="library-card-footer">
+        <span className="library-use-count">
+          {design.useCount || 0} {design.useCount === 1 ? "pedido" : "pedidos"}
+        </span>
+        <button
+          type="button"
+          className="library-delete-button"
+          disabled={deleteBusy}
+          onClick={confirmDelete}
+          aria-label={`${design.deleting ? "Reintentar eliminación de" : "Eliminar imagen"} ${design.name}`}
+        >
+          {deleting ? <span className="spinner" /> : <Trash2 size={15} />}
+          {deleting
+            ? "Eliminando…"
+            : design.deleting
+              ? "Reintentar eliminación"
+              : "Eliminar"}
+        </button>
       </div>
-      <strong>{design.name}</strong>
-      <span>
-        {design.regions.length} zonas de texto · {design.printWidthMm} ×{" "}
-        {design.printHeightMm} mm
-      </span>
-    </button>
+      {design.deleting && !deleting && (
+        <p className="library-deleting-note">Eliminación pendiente.</p>
+      )}
+    </article>
   );
 }
-export default function Designs() {
-  const { user } = useSession(),
-    toast = useToast(),
-    [params] = useSearchParams();
-  const [designs, setDesigns] = useState<DesignTemplate[]>([]),
-    [orders, setOrders] = useState<Order[]>([]),
-    [loaded, setLoaded] = useState(false);
-  const [design, setDesign] = useState<DesignTemplate | null>(null),
-    [isNew, setIsNew] = useState(false),
-    [dirty, setDirty] = useState(false);
-  const [orderId, setOrderId] = useState(params.get("pedido") || ""),
-    [selected, setSelected] = useState("");
-  const [busy, setBusy] = useState(""),
-    [error, setError] = useState(""),
-    [help, setHelp] = useState(false),
-    [analyzeConfirm, setAnalyzeConfirm] = useState(false);
-  const [output, setOutput] = useState<{
-    canvas: HTMLCanvasElement;
-    url: string;
-    warnings: string[];
-  } | null>(null);
-  const uploadRef = useRef<HTMLInputElement>(null),
-    backgroundRef = useRef<HTMLInputElement>(null),
-    fontRef = useRef<HTMLInputElement>(null);
-  const stage = useRef<HTMLDivElement>(null),
-    drag = useRef<{
-      x: number;
-      y: number;
-      left: number;
-      top: number;
-      id: string;
-    } | null>(null);
-  const generation = useRef(0);
-  const asset = useAsset(design?.backgroundPath || design?.originalPath || "");
-  const order = orders.find((o) => o.id === orderId),
-    region = design?.regions.find((r) => r.id === selected);
-  useEffect(
-    () =>
-      watchDesigns(
-        (v) => {
-          setDesigns(v);
-          setLoaded(true);
-        },
-        (e) => {
-          setError(designError(e));
-          setLoaded(true);
-        },
-      ),
-    [],
+
+function ImagePreview({ design }: { design: DesignTemplate }) {
+  const asset = useAsset(design.originalPath);
+  return (
+    <div className="library-preview">
+      {asset.error ? (
+        <div className="library-preview-error">
+          <p className="error-box" role="alert">
+            {asset.error}
+          </p>
+          <button
+            type="button"
+            className="button secondary"
+            onClick={asset.retry}
+          >
+            <RotateCcw size={18} />
+            Volver a cargar imagen
+          </button>
+        </div>
+      ) : asset.url ? (
+        <img
+          src={asset.url}
+          alt={`Imagen original de ${design.name}`}
+          width={design.width}
+          height={design.height}
+        />
+      ) : (
+        <Loading />
+      )}
+    </div>
   );
+}
+
+function DesignUsageList({ designId }: { designId: string }) {
+  const [usage, setUsage] = useState<DesignUsage[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (user)
-      return watchOrders(user.uid, true, setOrders, (e) =>
-        setError(designError(e)),
-      );
-  }, [user?.uid]);
+    setLoaded(false);
+    setError("");
+    return watchDesignUsage(
+      designId,
+      (items) => {
+        setUsage(items);
+        setLoaded(true);
+      },
+      (failure) => {
+        setError(designError(failure));
+        setLoaded(true);
+      },
+    );
+  }, [designId, attempt]);
+  return (
+    <section className="library-usage" aria-labelledby="library-usage-title">
+      <h3 id="library-usage-title">Usado en</h3>
+      {!loaded ? (
+        <p className="field-hint" role="status">
+          Cargando pedidos…
+        </p>
+      ) : error ? (
+        <div className="library-list-error">
+          <p className="error-box" role="alert">
+            {error}
+          </p>
+          <button
+            type="button"
+            className="button secondary small"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            <RotateCcw size={16} /> Reintentar
+          </button>
+        </div>
+      ) : !usage.length ? (
+        <p className="field-hint">Todavía no se ha usado en ningún pedido.</p>
+      ) : (
+        <ul className="library-usage-list">
+          {usage.map((item) => (
+            <li key={item.orderId}>
+              <div>
+                <strong>{item.customerName}</strong>
+                {item.code && <span>{item.code}</span>}
+              </div>
+              <Link
+                className="button secondary small"
+                to={`/admin?pedido=${encodeURIComponent(item.orderId)}`}
+              >
+                Ver pedido
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export default function Designs() {
+  const { user, admin, loading, roleLoading } = useSession();
+  const [designs, setDesigns] = useState<DesignTemplate[]>([]),
+    [loaded, setLoaded] = useState(false),
+    [listError, setListError] = useState(""),
+    [search, setSearch] = useState(""),
+    [sort, setSort] = useState<SortOrder>("used"),
+    [preview, setPreview] = useState<DesignTemplate | null>(null),
+    [deleteTarget, setDeleteTarget] = useState<DesignTemplate | null>(null),
+    [deletingId, setDeletingId] = useState(""),
+    [deleteError, setDeleteError] = useState(""),
+    [queue, setQueue] = useState<UploadItem[]>([]),
+    [busy, setBusy] = useState(false),
+    [listAttempt, setListAttempt] = useState(0);
+  const input = useRef<HTMLInputElement>(null),
+    mounted = useRef(true),
+    running = useRef(false),
+    deletingRef = useRef(false),
+    queueRef = useRef<UploadItem[]>([]),
+    confirmedIds = useRef(new Set<string>()),
+    activeUid = useRef(user?.uid);
+  activeUid.current = user?.uid;
   useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
     };
-    window.addEventListener("beforeunload", warn);
-    const guard = (event: MouseEvent) => {
-      const link = (event.target as Element)?.closest?.("a[href]");
-      if (!link || event.defaultPrevented) return;
-      const href = link.getAttribute("href") || "";
+  }, []);
+  useEffect(() => {
+    if (!busy) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    const guardNavigation = (event: MouseEvent) => {
       if (
-        href.startsWith("#") &&
-        href !== window.location.hash &&
-        !window.confirm("Hay cambios sin guardar. ¿Salir del diseño?")
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return;
+      const target = event.target;
+      const link =
+        target instanceof Element
+          ? target.closest<HTMLAnchorElement>("a[href]")
+          : null;
+      if (
+        !link ||
+        link.hasAttribute("download") ||
+        (link.target && link.target !== "_self")
+      )
+        return;
+      const destination = new URL(link.href, window.location.href);
+      if (
+        destination.origin !== window.location.origin ||
+        destination.href === window.location.href
+      )
+        return;
+      if (
+        !window.confirm("Hay imágenes pendientes de subir. ¿Salir de Diseños?")
       ) {
         event.preventDefault();
         event.stopPropagation();
       }
     };
-    document.addEventListener("click", guard, true);
+    window.addEventListener("beforeunload", beforeUnload);
+    document.addEventListener("click", guardNavigation, true);
     return () => {
-      window.removeEventListener("beforeunload", warn);
-      document.removeEventListener("click", guard, true);
+      window.removeEventListener("beforeunload", beforeUnload);
+      document.removeEventListener("click", guardNavigation, true);
     };
-  }, [dirty]);
-  useEffect(
-    () => () => {
-      if (output) URL.revokeObjectURL(output.url);
-    },
-    [output],
-  );
+  }, [busy]);
+
+  function updateJob(id: string, patch: Partial<UploadItem>) {
+    queueRef.current = queueRef.current.map((item) => {
+      if (item.id !== id) return item;
+      // A server-confirmed success must not become an error if the final read
+      // fails after the creation transaction has already committed.
+      if (item.status === "saved" && patch.status && patch.status !== "saved")
+        return item;
+      return { ...item, ...patch };
+    });
+    if (mounted.current) setQueue(queueRef.current);
+  }
   useEffect(() => {
-    generation.current++;
-    setOutput(null);
-  }, [
-    orderId,
-    order?.clientRevision,
-    order?.updatedAt?.seconds,
-    order?.confirmedQuantity,
-  ]);
-  function change(values: Partial<DesignTemplate>) {
-    generation.current++;
-    setDesign((d) => (d ? { ...d, ...values } : d));
-    setDirty(true);
-    setOutput(null);
-  }
-  function changeRegion(values: Partial<TextRegion>) {
-    if (!design || !region) return;
-    change({
-      regions: design.regions.map((r) =>
-        r.id === region.id ? { ...r, ...values } : r,
-      ),
-    });
-  }
-  function open(d: DesignTemplate) {
-    setDesign(structuredClone(d));
-    setIsNew(false);
-    setDirty(false);
-    setError("");
-    setSelected(d.regions[0]?.id || "");
-    setOutput(null);
-  }
-  function leave() {
-    if (dirty && !window.confirm("Hay cambios sin guardar. ¿Salir del diseño?"))
-      return;
-    setDesign(null);
-    setDirty(false);
-    setOutput(null);
-    setError("");
-  }
-  async function run(label: string, action: () => Promise<void>) {
-    setBusy(label);
-    setError("");
+    if (!admin) return;
+    setLoaded(false);
+    setListError("");
+    return watchDesigns(
+      (items) => {
+        setDesigns(items);
+        setPreview((selected) => {
+          if (!selected) return null;
+          const current = items.find((item) => item.id === selected.id);
+          return current && !current.deleting ? current : null;
+        });
+        setLoaded(true);
+        confirmedIds.current = new Set(
+          items
+            .filter((item) => item.createdAt?.seconds != null)
+            .map((item) => item.id),
+        );
+        queueRef.current = queueRef.current.map((item) =>
+          confirmedIds.current.has(item.id)
+            ? { ...item, status: "saved", error: "" }
+            : item,
+        );
+        setQueue(queueRef.current);
+      },
+      (error) => {
+        setListError(designError(error));
+        setLoaded(true);
+      },
+    );
+  }, [admin?.uid, listAttempt]);
+
+  async function processQueue(ids: string[]) {
+    if (running.current || !user || !admin) return;
+    const owner = user.uid;
+    running.current = true;
+    setBusy(true);
     try {
-      await action();
-    } catch (e) {
-      setError(designError(e));
+      for (const id of ids) {
+        if (!mounted.current || activeUid.current !== owner) break;
+        const item = queueRef.current.find((entry) => entry.id === id);
+        if (!item || item.status === "saved") continue;
+        if (confirmedIds.current.has(id)) {
+          updateJob(id, { status: "saved", error: "" });
+          continue;
+        }
+        try {
+          updateJob(id, { status: "validating", error: "" });
+          const size = item.size || (await imageSize(item.file));
+          updateJob(id, { size });
+          if (!mounted.current || activeUid.current !== owner) break;
+          let path = item.originalPath;
+          if (!path) {
+            updateJob(id, { status: "uploading" });
+            const extension = item.file.name.split(".").pop()!.toLowerCase();
+            path = await uploadDesignAsset(
+              id,
+              item.file,
+              "images",
+              `original.${extension}`,
+            );
+            updateJob(id, { originalPath: path });
+          }
+          if (!mounted.current || activeUid.current !== owner) break;
+          if (confirmedIds.current.has(id)) {
+            updateJob(id, { status: "saved", error: "" });
+            continue;
+          }
+          updateJob(id, { status: "saving" });
+          const scale = Math.min(210 / size.width, 2000 / size.height);
+          const design: DesignTemplate = {
+            id,
+            name: item.name,
+            ...size,
+            printWidthMm: size.width * scale,
+            printHeightMm: size.height * scale,
+            originalPath: path,
+            backgroundPath: "",
+            fontAssets: [],
+            regions: [],
+            createdBy: owner,
+          };
+          await saveDesign(design, true);
+          confirmedIds.current.add(id);
+          updateJob(id, { status: "saved", error: "" });
+        } catch (error) {
+          if (confirmedIds.current.has(id))
+            updateJob(id, { status: "saved", error: "" });
+          else updateJob(id, { status: "error", error: designError(error) });
+        }
+      }
     } finally {
-      setBusy("");
+      running.current = false;
+      if (mounted.current) setBusy(false);
     }
   }
-  async function create(file?: File) {
-    if (!file || !user) return;
-    await run("Subiendo imagen…", async () => {
-      const size = await imageSize(file),
-        id = crypto.randomUUID(),
-        path = await uploadDesignAsset(id, file, "images");
-      const baseName = file.name.replace(/\.[^.]+$/, "").trim();
-      const item: DesignTemplate = {
-        id,
-        name: (baseName.length >= 3 ? baseName : `Diseño ${baseName}`).slice(
-          0,
-          120,
-        ),
-        ...size,
-        printWidthMm: 210,
-        printHeightMm: Math.min(
-          2000,
-          Math.round(((210 * size.height) / size.width) * 10) / 10,
-        ),
-        originalPath: path,
-        backgroundPath: "",
-        fontAssets: [],
-        regions: [],
-        createdBy: user.uid,
-      };
-      const saved = await saveDesign(item, true);
-      open(saved);
-      toast("Imagen guardada. Ahora detecta o agrega las zonas de texto.");
-    });
+  function addFiles(files: FileList | null) {
+    if (!files?.length || running.current) return;
+    const items: UploadItem[] = Array.from(files).map((file) => ({
+      id: crypto.randomUUID(),
+      file,
+      name: imageName(file),
+      status: "waiting",
+      error: "",
+    }));
+    queueRef.current = [...queueRef.current, ...items];
+    setQueue(queueRef.current);
+    void processQueue(items.map((item) => item.id));
   }
-  async function save() {
-    if (!design) return;
-    await run("Guardando…", async () => {
-      const saved = await saveDesign(design, isNew);
-      setDesign(saved);
-      setIsNew(false);
-      setDirty(false);
-      toast("Diseño guardado para todos los administradores.");
-    });
+  function retryFailed() {
+    if (running.current) return;
+    const failed = queueRef.current
+      .filter((item) => item.status === "error")
+      .map((item) => item.id);
+    for (const id of failed) updateJob(id, { status: "waiting", error: "" });
+    void processQueue(failed);
   }
-  async function detect() {
-    if (!design) return;
-    setAnalyzeConfirm(false);
-    await run("Analizando textos con IA…", async () => {
-      const regions = await analyzeDesign(design.id);
-      change({ regions });
-      setSelected(regions[0]?.id || "");
-      toast(
-        regions.length
-          ? "Zonas detectadas. Revisa los datos, la fuente y las posiciones antes de guardar."
-          : "No se detectaron textos variables. Puedes agregar zonas manualmente.",
-      );
-    });
+  function askToDelete(design: DesignTemplate) {
+    if (deletingRef.current) return;
+    setDeleteError("");
+    setDeleteTarget(design);
   }
-  async function addBackground(file?: File) {
-    if (!design || !file) return;
-    await run("Subiendo fondo…", async () => {
-      const size = await imageSize(file);
-      if (size.width !== design.width || size.height !== design.height)
-        throw new Error(
-          "El fondo debe tener las mismas dimensiones que la imagen original.",
-        );
-      const path = await uploadDesignAsset(design.id, file, "images");
-      change({ backgroundPath: path });
-      toast(
-        "Fondo añadido. Desactiva la cobertura de color en las zonas que ya no contienen texto.",
-      );
-    });
-  }
-  async function addFont(file?: File) {
-    if (!design || !file) return;
-    await run("Subiendo fuente…", async () => {
-      if (design.fontAssets.length >= 12)
-        throw new Error("Puedes guardar hasta 12 fuentes por diseño.");
-      const family =
-        file.name
-          .replace(/\.[^.]+$/, "")
-          .replace(/[^\p{L}\p{N} _-]/gu, "")
-          .slice(0, 90) || "Fuente original";
-      if (design.fontAssets.some((f) => f.family === family))
-        throw new Error(
-          "Esta fuente ya está añadida. Cambia el nombre del archivo si es otra variante.",
-        );
-      const font = await new FontFace(family, await file.arrayBuffer()).load();
-      document.fonts.add(font);
-      const path = await uploadDesignAsset(design.id, file, "fonts");
-      change({ fontAssets: [...design.fontAssets, { family, path }] });
-      toast("Fuente añadida. Selecciónala en cada zona correspondiente.");
-    });
-  }
-  async function generate() {
-    if (!design || !order) return;
-    await run("Preparando vista previa…", async () => {
-      designSchema.parse(design);
-      const version = generation.current;
-      if (!design.regions.length)
-        throw new Error("Agrega al menos una zona de texto antes de generar.");
-      const background = await loadDesignAsset(
-          design.backgroundPath || design.originalPath,
-        ),
-        fonts = new Map<string, Blob>();
-      await Promise.all(
-        design.fontAssets.map(async (f) =>
-          fonts.set(f.family, await loadDesignAsset(f.path)),
-        ),
-      );
-      const rendered = await renderDesign(design, order, { background, fonts });
-      const blob = await new Promise<Blob>((resolve, reject) =>
-        rendered.canvas.toBlob(
-          (b) =>
-            b ? resolve(b) : reject(new Error("No se pudo generar la imagen.")),
-          "image/png",
-        ),
-      );
-      if (version !== generation.current)
-        throw new Error(
-          "El pedido cambió durante la generación. Genera la vista previa de nuevo para usar los datos actuales.",
-        );
-      setOutput({ ...rendered, url: URL.createObjectURL(blob) });
-    });
-  }
-  function addRegion() {
-    if (!design) return;
-    if (design.regions.length >= 80) {
-      setError("El máximo es de 80 zonas por diseño.");
-      return;
+  async function confirmDeletion() {
+    if (!deleteTarget || deletingRef.current) return;
+    deletingRef.current = true;
+    setDeletingId(deleteTarget.id);
+    setDeleteError("");
+    try {
+      await deleteDesign(deleteTarget.id);
+      if (mounted.current) setDeleteTarget(null);
+    } catch (error) {
+      if (mounted.current) setDeleteError(designError(error));
+    } finally {
+      deletingRef.current = false;
+      if (mounted.current) setDeletingId("");
     }
-    const next = newTextRegion();
-    next.fontSize = Math.max(12, Math.round(design.width * 0.035));
-    change({ regions: [...design.regions, next] });
-    setSelected(next.id);
   }
-  function startDrag(e: PointerEvent<HTMLButtonElement>, r: TextRegion) {
-    if (busy) return;
-    e.preventDefault();
-    setSelected(r.id);
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = {
-      x: e.clientX,
-      y: e.clientY,
-      left: r.x,
-      top: r.y,
-      id: r.id,
-    };
-  }
-  function moveDrag(e: PointerEvent<HTMLButtonElement>) {
-    const initial = drag.current,
-      box = stage.current?.getBoundingClientRect();
-    if (!initial || !box || !design) return;
-    const r = design.regions.find((r) => r.id === initial.id);
-    if (!r) return;
-    change({
-      regions: design.regions.map((item) =>
-        item.id === r.id
-          ? {
-              ...item,
-              x:
-                Math.round(
-                  Math.max(
-                    0,
-                    Math.min(
-                      100 - r.width,
-                      initial.left +
-                        ((e.clientX - initial.x) / box.width) * 100,
-                    ),
-                  ) * 100,
-                ) / 100,
-              y:
-                Math.round(
-                  Math.max(
-                    0,
-                    Math.min(
-                      100 - r.height,
-                      initial.top +
-                        ((e.clientY - initial.y) / box.height) * 100,
-                    ),
-                  ) * 100,
-                ) / 100,
-            }
-          : item,
-      ),
-    });
-  }
+
+  if (loading || roleLoading) return <Loading />;
+  if (!admin)
+    return (
+      <Navigate to={user ? "/admin/sin-acceso" : "/admin/ingresar"} replace />
+    );
+  const newest = (a: DesignTemplate, b: DesignTemplate) =>
+    (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0) ||
+    ((b.createdAt as { nanoseconds?: number } | null)?.nanoseconds || 0) -
+      ((a.createdAt as { nanoseconds?: number } | null)?.nanoseconds || 0) ||
+    a.id.localeCompare(b.id);
+  const filtered = designs
+    .filter((design) =>
+      design.name
+        .toLocaleLowerCase("es")
+        .includes(search.trim().toLocaleLowerCase("es")),
+    )
+    .sort((a, b) =>
+      sort === "name"
+        ? a.name.localeCompare(b.name, "es") || newest(a, b)
+        : sort === "recent"
+          ? newest(a, b)
+          : (b.useCount || 0) - (a.useCount || 0) || newest(a, b),
+    );
+  const finished = queue.filter(
+    (item) => item.status === "saved" || item.status === "error",
+  ).length;
+  const failedCount = queue.filter((item) => item.status === "error").length;
   return (
-    <div className="design-page">
-      <input
-        hidden
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        ref={uploadRef}
-        onChange={(e) => {
-          void create(e.target.files?.[0]);
-          e.target.value = "";
-        }}
-      />
-      <input
-        hidden
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        ref={backgroundRef}
-        onChange={(e) => {
-          void addBackground(e.target.files?.[0]);
-          e.target.value = "";
-        }}
-      />
-      <input
-        hidden
-        type="file"
-        accept=".ttf,.otf,.woff,.woff2"
-        ref={fontRef}
-        onChange={(e) => {
-          void addFont(e.target.files?.[0]);
-          e.target.value = "";
-        }}
-      />
-      <div className="page-heading design-heading">
+    <div className="design-library">
+      <div className="page-top page-heading library-heading">
         <div>
-          <h1>{design ? design.name : "Diseños"}</h1>
-          <p>
-            {design
-              ? "Define una vez los textos que cambiarán en este modelo."
-              : "Guarda tus modelos y aplícalos a los datos de cada cliente."}
+          <h1>Diseños</h1>
+          <p className="page-description">
+            Guarda tus imágenes y consúltalas en esta biblioteca.
           </p>
         </div>
-        <div className="design-actions">
-          {design ? (
-            <>
-              <button
-                className="button secondary"
-                onClick={leave}
-                disabled={!!busy}
-              >
-                <ArrowLeft size={18} />
-                Mis diseños
-              </button>
-              <button
-                className="button primary"
-                onClick={() => void save()}
-                disabled={!!busy || !dirty}
-              >
-                <Save size={18} />
-                Guardar diseño{dirty ? " *" : ""}
-              </button>
-            </>
-          ) : (
-            <button
-              className="button primary"
-              disabled={!!busy}
-              onClick={() => uploadRef.current?.click()}
-            >
-              <ImagePlus size={18} />
-              Cargar diseño
-            </button>
-          )}
-        </div>
-      </div>
-      <div className="design-order-bar">
-        <label>
-          Pedido para la vista previa
-          <select
-            disabled={!!busy}
-            value={orderId}
-            onChange={(e) => {
-              setOrderId(e.target.value);
-              setOutput(null);
-            }}
-          >
-            <option value="">Selecciona un cliente</option>
-            {orders.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.customerName} · {o.confirmedQuantity ?? o.requestedQuantity}{" "}
-                invitaciones
-              </option>
-            ))}
-          </select>
-        </label>
-        <button className="text-link" onClick={() => setHelp(true)}>
-          Cómo preparar un diseño
-        </button>
-        {order && (
-          <Link
-            className="text-link"
-            to={`/admin?pedido=${encodeURIComponent(order.id)}`}
-          >
-            Ver pedido
-          </Link>
-        )}
-      </div>
-      {busy && (
-        <p role="status" className="design-busy">
-          {busy}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="error-box">
-          {error}
-          <button
-            className="icon-button"
-            aria-label="Cerrar error"
-            onClick={() => setError("")}
-          >
-            <X size={16} />
-          </button>
-        </p>
-      )}
-      {!design ? (
-        !loaded ? (
-          <Loading />
-        ) : designs.length ? (
-          <div className="design-grid">
-            {designs.map((d) => (
-              <DesignCard key={d.id} design={d} open={() => open(d)} />
-            ))}
-          </div>
-        ) : (
-          <Empty
-            title="Carga tu primer diseño"
-            text="Sube la hoja en PNG, JPG o WebP. La imagen original quedará guardada."
-          >
-            <button
-              className="button primary"
-              disabled={!!busy}
-              onClick={() => uploadRef.current?.click()}
-            >
-              <Upload size={18} />
-              Seleccionar imagen
-            </button>
-          </Empty>
-        )
-      ) : (
-        <>
-          <div className="design-tools">
-            <button
-              className="button secondary"
-              disabled={!!busy}
-              onClick={() =>
-                design.regions.length ? setAnalyzeConfirm(true) : void detect()
-              }
-            >
-              <ScanText size={18} />
-              Detectar textos con IA
-            </button>
-            <button
-              className="button secondary"
-              disabled={!!busy}
-              onClick={addRegion}
-            >
-              <Plus size={18} />
-              Añadir zona
-            </button>
-            <button
-              className="button secondary"
-              disabled={!!busy}
-              onClick={() => backgroundRef.current?.click()}
-            >
-              Cargar fondo sin textos
-            </button>
-            <button
-              className="button secondary"
-              disabled={!!busy}
-              onClick={() => fontRef.current?.click()}
-            >
-              Añadir fuente original
-            </button>
-          </div>
-          <fieldset className="design-workspace" disabled={!!busy}>
-            <div className="design-canvas-column">
-              <p className="design-hint">
-                Selecciona una zona para cambiar su dato. Arrástrala para
-                moverla.
-              </p>
-              {asset.error ? (
-                <p role="alert" className="error-box">
-                  {asset.error}
-                </p>
-              ) : !asset.url ? (
-                <Loading />
-              ) : (
-                <div
-                  ref={stage}
-                  className="design-stage"
-                  style={{ aspectRatio: `${design.width}/${design.height}` }}
-                >
-                  <img
-                    src={asset.url}
-                    alt="Diseño original con zonas de reemplazo"
-                    draggable={false}
-                  />
-                  {design.regions.map((r, i) => (
-                    <button
-                      key={r.id}
-                      className={`design-region ${selected === r.id ? "selected" : ""}`}
-                      style={{
-                        left: `${r.x}%`,
-                        top: `${r.y}%`,
-                        width: `${r.width}%`,
-                        height: `${r.height}%`,
-                      }}
-                      aria-label={`Zona ${i + 1}: ${designFields.find(([key]) => key === r.field)?.[1] || r.field}`}
-                      onClick={() => setSelected(r.id)}
-                      onPointerDown={(e) => startDrag(e, r)}
-                      onPointerMove={moveDrag}
-                      onPointerUp={() => {
-                        drag.current = null;
-                      }}
-                      onPointerCancel={() => {
-                        drag.current = null;
-                      }}
-                    >
-                      <span>{i + 1}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="design-print-size">
-                <label>
-                  Ancho de impresión (mm)
-                  <input
-                    type="number"
-                    min={1}
-                    max={2000}
-                    step="0.1"
-                    value={design.printWidthMm}
-                    onChange={(e) =>
-                      change({ printWidthMm: Number(e.target.value) })
-                    }
-                  />
-                </label>
-                <label>
-                  Alto de impresión (mm)
-                  <input
-                    type="number"
-                    min={1}
-                    max={2000}
-                    step="0.1"
-                    value={design.printHeightMm}
-                    onChange={(e) =>
-                      change({ printHeightMm: Number(e.target.value) })
-                    }
-                  />
-                </label>
-              </div>
-              <label>
-                Nombre del diseño
-                <input
-                  maxLength={120}
-                  value={design.name}
-                  onChange={(e) => change({ name: e.target.value })}
-                />
-              </label>
-              {design.backgroundPath && (
-                <button
-                  className="text-link"
-                  disabled={!!busy}
-                  onClick={() => change({ backgroundPath: "" })}
-                >
-                  Volver a la imagen original
-                </button>
-              )}
-            </div>
-            <aside
-              className="design-inspector"
-              aria-label="Editor de zonas de texto"
-            >
-              <h2>Zonas de texto</h2>
-              {design.regions.length > 0 && (
-                <label>
-                  Zona seleccionada
-                  <select
-                    value={selected}
-                    onChange={(e) => setSelected(e.target.value)}
-                  >
-                    {design.regions.map((r, i) => (
-                      <option key={r.id} value={r.id}>
-                        {i + 1}.{" "}
-                        {designFields.find(([k]) => k === r.field)?.[1] ||
-                          r.field}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {!region ? (
-                <p>Detecta los textos con IA o añade una zona para comenzar.</p>
-              ) : (
-                <>
-                  <label>
-                    Dato del cliente
-                    <select
-                      value={region.field}
-                      onChange={(e) => changeRegion({ field: e.target.value })}
-                    >
-                      {designFields.map(([key, label]) => (
-                        <option key={key} value={key}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {region.field === "template" && (
-                    <label>
-                      Texto y datos
-                      <textarea
-                        rows={4}
-                        value={region.textTemplate}
-                        onChange={(e) =>
-                          changeRegion({ textTemplate: e.target.value })
-                        }
-                        placeholder="Mis padres {{father}} y {{mother}}"
-                      />
-                      <small>
-                        Usa llaves dobles: {"{{graduate}}"}, {"{{father}}"},{" "}
-                        {"{{school}}"}. Los demás nombres están en la lista de
-                        datos.
-                      </small>
-                    </label>
-                  )}
-                  {region.originalText && (
-                    <p className="design-original">
-                      <strong>Texto detectado:</strong> {region.originalText}
-                    </p>
-                  )}
-                  {order && (
-                    <p className="design-replacement">
-                      <strong>Se reemplazará por:</strong>
-                      <br />
-                      {resolveRegionText(region, order) ||
-                        "Este dato está vacío en el pedido."}
-                    </p>
-                  )}
-                  <div className="design-numbers">
-                    {(
-                      [
-                        ["x", "Izquierda (%)"],
-                        ["y", "Arriba (%)"],
-                        ["width", "Ancho (%)"],
-                        ["height", "Alto (%)"],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <label key={key}>
-                        {label}
-                        <input
-                          type="number"
-                          min={key === "width" || key === "height" ? 0.1 : 0}
-                          max={100}
-                          step="0.1"
-                          value={region[key]}
-                          onChange={(e) =>
-                            changeRegion({ [key]: Number(e.target.value) })
-                          }
-                        />
-                      </label>
-                    ))}
-                  </div>
-                  <label>
-                    Fuente
-                    <select
-                      value={region.fontFamily}
-                      onChange={(e) =>
-                        changeRegion({ fontFamily: e.target.value })
-                      }
-                    >
-                      {![
-                        "serif",
-                        "sans-serif",
-                        "Cormorant Garamond",
-                        "Manrope",
-                        ...design.fontAssets.map((f) => f.family),
-                      ].includes(region.fontFamily) && (
-                        <option value={region.fontFamily}>
-                          {region.fontFamily} (detectada; carga la fuente)
-                        </option>
-                      )}
-                      <option value="serif">Serif del sistema</option>
-                      <option value="sans-serif">Sans del sistema</option>
-                      <option value="Cormorant Garamond">
-                        Cormorant Garamond
-                      </option>
-                      <option value="Manrope">Manrope</option>
-                      {design.fontAssets.map((f) => (
-                        <option key={f.path} value={f.family}>
-                          {f.family} (archivo original)
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className="design-numbers">
-                    <label>
-                      Tamaño (px)
-                      <input
-                        type="number"
-                        min={1}
-                        max={2000}
-                        value={region.fontSize}
-                        onChange={(e) =>
-                          changeRegion({ fontSize: Number(e.target.value) })
-                        }
-                      />
-                    </label>
-                    <label>
-                      Color
-                      <input
-                        type="color"
-                        value={region.color}
-                        onChange={(e) =>
-                          changeRegion({ color: e.target.value })
-                        }
-                      />
-                    </label>
-                  </div>
-                  <label>
-                    Alineación
-                    <select
-                      value={region.align}
-                      onChange={(e) =>
-                        changeRegion({
-                          align: e.target.value as TextRegion["align"],
-                        })
-                      }
-                    >
-                      <option value="left">Izquierda</option>
-                      <option value="center">Centrado</option>
-                      <option value="right">Derecha</option>
-                    </select>
-                  </label>
-                  <div className="design-checks">
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={region.fontWeight === 700}
-                        onChange={(e) =>
-                          changeRegion({
-                            fontWeight: e.target.checked ? 700 : 400,
-                          })
-                        }
-                      />
-                      Negrita
-                    </label>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={region.italic}
-                        onChange={(e) =>
-                          changeRegion({ italic: e.target.checked })
-                        }
-                      />
-                      Cursiva
-                    </label>
-                  </div>
-                  <label className="design-check">
-                    <input
-                      type="checkbox"
-                      checked={!!region.backgroundColor}
-                      onChange={(e) =>
-                        changeRegion({
-                          backgroundColor: e.target.checked ? "#ffffff" : "",
-                        })
-                      }
-                    />
-                    Cubrir el texto original
-                  </label>
-                  {region.backgroundColor && (
-                    <label>
-                      Color de cobertura
-                      <input
-                        type="color"
-                        value={region.backgroundColor}
-                        onChange={(e) =>
-                          changeRegion({ backgroundColor: e.target.value })
-                        }
-                      />
-                    </label>
-                  )}
-                  <small>
-                    La cobertura es un rectángulo de color. En fondos con
-                    adornos, usa el fondo sin textos para conservarlos.
-                  </small>
-                  <button
-                    className="button danger"
-                    disabled={!!busy}
-                    onClick={() => {
-                      change({
-                        regions: design.regions.filter(
-                          (r) => r.id !== selected,
-                        ),
-                      });
-                      setSelected(
-                        design.regions.find((r) => r.id !== selected)?.id || "",
-                      );
-                    }}
-                  >
-                    <Trash2 size={17} />
-                    Eliminar esta zona
-                  </button>
-                </>
-              )}
-            </aside>
-          </fieldset>
-          <div className="design-generate">
-            <div>
-              <strong>
-                {order
-                  ? `Generar para ${order.customerName}`
-                  : "Selecciona un pedido para generar"}
-              </strong>
-              <p>
-                Revisa todas las apariciones del texto y la tipografía antes de
-                exportar.
-              </p>
-            </div>
-            <button
-              className="button primary"
-              disabled={!!busy || !order || !design.regions.length}
-              onClick={() => void generate()}
-            >
-              Generar invitación
-            </button>
-          </div>
-          {output && (
-            <section className="design-output">
-              <h2>Vista previa para imprimir</h2>
-              {output.warnings.length > 0 && (
-                <div className="design-warning" role="status">
-                  <strong>Revisa antes de imprimir</strong>
-                  <ul>
-                    {output.warnings.map((warning, i) => (
-                      <li key={i}>{warning}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <img
-                src={output.url}
-                alt={`Invitación personalizada de ${order?.details.graduate || "cliente"}`}
-              />
-              <div className="design-actions">
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    void downloadDesignPng(
-                      output.canvas,
-                      `${order?.code || "invitacion"}.png`,
-                    ).catch((e) => setError(designError(e)))
-                  }
-                >
-                  <Download size={18} />
-                  Exportar PNG
-                </button>
-                <button
-                  className="button primary"
-                  onClick={() =>
-                    void printDesign(output.canvas, design).catch((e) =>
-                      setError(designError(e)),
-                    )
-                  }
-                >
-                  <Printer size={18} />
-                  Imprimir / Guardar PDF
-                </button>
-              </div>
-            </section>
-          )}
-        </>
-      )}
-      <Sheet open={help} onOpenChange={setHelp} title="Cómo preparar un diseño">
-        <ol className="fill-guide">
-          <li>
-            <strong>Carga la hoja original.</strong> PNG, JPG o WebP, hasta 20
-            MB. No se vuelve a dibujar la imagen.
-          </li>
-          <li>
-            <strong>Detecta y revisa los textos.</strong> La IA propone las
-            zonas y el dato correspondiente. Puedes agregar varias zonas para un
-            mismo dato.
-          </li>
-          <li>
-            <strong>Conserva el fondo y la fuente.</strong> Para un resultado
-            exacto, carga el fondo sin textos con las mismas dimensiones y el
-            archivo de la tipografía. Una fuente detectada es una aproximación
-            hasta que cargues la original.
-          </li>
-          <li>
-            <strong>Aplica a un pedido.</strong> Genera la vista previa, revisa
-            textos largos y exporta PNG o usa Imprimir para guardar PDF.
-          </li>
-        </ol>
-        <p>
-          Si solo tienes una imagen terminada, puedes cubrir sus textos con un
-          color. Revisa que esas coberturas no tapen adornos.
-        </p>
-        <button className="button primary full" onClick={() => setHelp(false)}>
-          Entendido
-        </button>
-      </Sheet>
-      <Sheet
-        open={analyzeConfirm}
-        onOpenChange={setAnalyzeConfirm}
-        title="Volver a detectar textos"
-      >
-        <p>
-          Las zonas actuales se reemplazarán por una nueva detección. El
-          análisis utiliza la API de OpenAI.
-        </p>
-        <button className="button primary full" onClick={() => void detect()}>
-          Detectar de nuevo
-        </button>
         <button
-          className="button secondary full"
-          onClick={() => setAnalyzeConfirm(false)}
+          type="button"
+          className="button primary"
+          disabled={busy}
+          onClick={() => input.current?.click()}
         >
-          Cancelar
+          <Upload size={19} />
+          Subir imágenes
         </button>
-      </Sheet>
+        <input
+          ref={input}
+          id="library-image-files"
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+          className="library-file-input"
+          aria-label="Seleccionar imágenes de diseños"
+          disabled={busy}
+          onChange={(event) => {
+            addFiles(event.currentTarget.files);
+            event.currentTarget.value = "";
+          }}
+        />
+      </div>
+      <p className="library-file-hint">
+        Puedes elegir una o varias imágenes PNG, JPG o WebP. Hasta 20 MB por
+        imagen.
+      </p>
+      {!!queue.length && (
+        <section
+          className="library-upload-panel"
+          aria-labelledby="library-upload-title"
+        >
+          <div className="library-upload-heading">
+            <h2 id="library-upload-title">Subida de imágenes</h2>
+            {failedCount > 0 && (
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={busy}
+                onClick={retryFailed}
+              >
+                <RotateCcw size={16} />
+                Reintentar fallidas
+              </button>
+            )}
+          </div>
+          <p className="library-progress-label" role="status">
+            {busy
+              ? `Procesando imágenes: ${finished} de ${queue.length}.`
+              : `Proceso terminado: ${queue.filter((item) => item.status === "saved").length} guardadas${failedCount ? ` y ${failedCount} con errores` : ""}.`}
+          </p>
+          <progress
+            value={finished}
+            max={queue.length}
+            aria-label="Progreso de la subida de imágenes"
+          />
+          <ol className="library-upload-list">
+            {queue.map((item) => (
+              <li
+                key={item.id}
+                className={"library-upload-item upload-" + item.status}
+              >
+                <span className="library-upload-icon" aria-hidden="true">
+                  {item.status === "saved" ? (
+                    <Check size={18} />
+                  ) : item.status === "error" ? (
+                    <ImageOff size={18} />
+                  ) : ["validating", "uploading", "saving"].includes(
+                      item.status,
+                    ) ? (
+                    <span className="spinner" />
+                  ) : (
+                    <ImagePlus size={18} />
+                  )}
+                </span>
+                <div>
+                  <strong>{item.file.name}</strong>
+                  {item.error && <p>{item.error}</p>}
+                </div>
+                <span className="library-upload-state">
+                  {uploadLabels[item.status]}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {designs.length > 0 && (
+        <div className="library-toolbar">
+          <label className="search-field library-search">
+            <Search size={18} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Buscar imagen por nombre"
+              placeholder="Buscar imagen"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </label>
+          <label className="library-sort">
+            <span>Ordenar por</span>
+            <select
+              value={sort}
+              onChange={(event) => setSort(event.target.value as SortOrder)}
+            >
+              <option value="used">Más usados</option>
+              <option value="recent">Recientes</option>
+              <option value="name">Nombre</option>
+            </select>
+          </label>
+        </div>
+      )}
+      {listError && (
+        <div className="library-list-error">
+          <p className="error-box" role="alert">
+            {listError}
+          </p>
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => setListAttempt((value) => value + 1)}
+          >
+            <RotateCcw size={18} />
+            Volver a cargar biblioteca
+          </button>
+        </div>
+      )}
+      {!loaded ? (
+        <Loading />
+      ) : !filtered.length && !listError ? (
+        <Empty
+          icon={ImagePlus}
+          title={
+            designs.length
+              ? "No encontramos esa imagen."
+              : "Aún no hay imágenes guardadas."
+          }
+          text={
+            designs.length
+              ? "Prueba con otro nombre."
+              : "Usa Subir imágenes para añadir una o varias."
+          }
+        />
+      ) : (
+        <div className="library-grid">
+          {filtered.map((design) => (
+            <DesignCard
+              key={design.id}
+              design={design}
+              open={() => setPreview(design)}
+              confirmDelete={() => askToDelete(design)}
+              deleting={deletingId === design.id}
+              deleteBusy={!!deletingId}
+            />
+          ))}
+        </div>
+      )}
+      {preview && (
+        <Sheet
+          open
+          onOpenChange={(open) => {
+            if (!open) setPreview(null);
+          }}
+          title={preview.name}
+          wide
+        >
+          <ImagePreview key={preview.originalPath} design={preview} />
+          <DesignUsageList key={preview.id} designId={preview.id} />
+        </Sheet>
+      )}
+      {deleteTarget && (
+        <Sheet
+          open
+          onOpenChange={(open) => {
+            if (!open && !deletingRef.current) setDeleteTarget(null);
+          }}
+          title="Eliminar imagen"
+          description="La imagen se quitará de la biblioteca. Las imágenes finales ya guardadas en los pedidos seguirán disponibles."
+        >
+          <p className="library-delete-name">{deleteTarget.name}</p>
+          <p className="field-hint">Esta acción no se puede deshacer.</p>
+          {deleteError && (
+            <p className="error-box" role="alert">
+              {deleteError}
+            </p>
+          )}
+          <div className="library-confirm-actions">
+            <button
+              type="button"
+              className="button secondary"
+              disabled={!!deletingId}
+              onClick={() => setDeleteTarget(null)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="button primary library-confirm-delete"
+              disabled={!!deletingId}
+              onClick={() => void confirmDeletion()}
+            >
+              {deletingId ? <span className="spinner" /> : <Trash2 size={18} />}
+              {deletingId ? "Eliminando…" : "Eliminar"}
+            </button>
+          </div>
+        </Sheet>
+      )}
     </div>
   );
 }

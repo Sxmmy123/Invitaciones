@@ -562,7 +562,7 @@ export async function downloadDesignPng(
 /** Call directly from the click handler: the popup opens before any await. */
 export async function printDesign(
   canvas: HTMLCanvasElement,
-  template: DesignTemplate,
+  template: Pick<DesignTemplate, "name" | "printWidthMm" | "printHeightMm">,
 ): Promise<void> {
   const width = Number(template.printWidthMm),
     height = Number(template.printHeightMm);

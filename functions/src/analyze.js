@@ -294,6 +294,11 @@ export function createAnalyzeDesign(deps) {
     const design = await deps.getDesign(designId);
     if (!design)
       throw new DetectionError("not-found", "No encontramos este diseño.");
+    if (design.deleting === true)
+      throw new DetectionError(
+        "failed-precondition",
+        "Este diseño se está eliminando y no puede analizarse.",
+      );
     const path = validateOriginalPath(designId, design.originalPath);
     const image = await deps.downloadImage(path);
     return deps.detect(image);

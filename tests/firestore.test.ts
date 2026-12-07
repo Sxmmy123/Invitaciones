@@ -111,6 +111,18 @@ suite("Permisos de pedidos y administradores", () => {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+  const artwork = (orderId = "art-order") => ({
+    orderId,
+    path: `orders/${orderId}/artwork/final-one.png`,
+    designId: "design-one",
+    designName: "Graduación elegante",
+    clientRevision: 0,
+    confirmedQuantity: 100,
+    printWidthMm: 148,
+    printHeightMm: 210.5,
+    createdBy: "owner",
+    createdAt: serverTimestamp(),
+  });
   beforeAll(async () => {
     env = await initializeTestEnvironment({
       projectId: "demo-invita",
@@ -673,6 +685,8 @@ suite("Permisos de pedidos y administradores", () => {
         })),
       },
       { apiKey: "no-secret-in-docs" },
+      { useCount: 1 },
+      { deleting: true },
       { createdBy: "client-a" },
     ]) {
       await assertFails(setDoc(ref, { ...design(), ...change }));
@@ -696,6 +710,188 @@ suite("Permisos de pedidos y administradores", () => {
         updatedAt: serverTimestamp(),
       }),
     );
+  });
+  it("guarda la imagen final privada del pedido y reserva su acceso a administradores", async () => {
+    const client = env.authenticatedContext("client-a").firestore();
+    const owner = env.authenticatedContext("owner").firestore();
+    await setDoc(doc(client, "orders/art-order"), order());
+    await setDoc(doc(owner, "designs/design-one"), design());
+    await assertSucceeds(getDoc(doc(owner, "orderArtwork/art-order")));
+    await assertSucceeds(
+      setDoc(doc(owner, "orderArtwork/art-order"), artwork()),
+    );
+    await assertSucceeds(getDoc(doc(owner, "orderArtwork/art-order")));
+    await assertSucceeds(getDocs(collection(owner, "orderArtwork")));
+    await assertSucceeds(
+      setDoc(doc(owner, "orderArtwork/art-order"), {
+        ...artwork(),
+        path: "orders/art-order/artwork/final-two.png",
+      }),
+    );
+    await assertFails(getDoc(doc(client, "orderArtwork/art-order")));
+    await assertFails(getDocs(collection(client, "orderArtwork")));
+    await assertFails(
+      setDoc(doc(client, "orderArtwork/art-order"), {
+        ...artwork(),
+        createdBy: "client-a",
+      }),
+    );
+    await assertFails(
+      getDoc(
+        doc(env.unauthenticatedContext().firestore(), "orderArtwork/art-order"),
+      ),
+    );
+    await assertFails(deleteDoc(doc(owner, "orderArtwork/art-order")));
+  });
+  it("rechaza imágenes finales con rutas ajenas o metadatos que ya no coinciden con el pedido", async () => {
+    const client = env.authenticatedContext("client-a").firestore();
+    const owner = env.authenticatedContext("owner").firestore();
+    const ref = doc(owner, "orderArtwork/art-order");
+    await setDoc(doc(client, "orders/art-order"), order());
+    await setDoc(doc(owner, "designs/design-one"), design());
+    for (const change of [
+      { orderId: "another-order" },
+      { path: "orders/another-order/artwork/final.png" },
+      { path: "orders/art-order/artwork/final.jpg" },
+      { clientRevision: 1 },
+      { confirmedQuantity: 101 },
+      { designId: "missing-design" },
+      { printWidthMm: 0 },
+      { printHeightMm: 2001 },
+      { createdBy: "client-a" },
+      { createdAt: new Date(0) },
+      { unexpected: true },
+    ]) {
+      await assertFails(setDoc(ref, { ...artwork(), ...change }));
+    }
+    await assertFails(
+      setDoc(
+        doc(owner, "orderArtwork/missing-order"),
+        artwork("missing-order"),
+      ),
+    );
+    await assertSucceeds(setDoc(ref, artwork()));
+    await updateDoc(doc(client, "orders/art-order"), clientEdit());
+    await assertFails(setDoc(ref, artwork()));
+    await assertSucceeds(
+      setDoc(ref, { ...artwork(), clientRevision: 1, confirmedQuantity: 120 }),
+    );
+    await updateDoc(doc(owner, "orders/art-order"), {
+      confirmedQuantity: 90,
+      unitPriceCents: 250,
+      depositCents: 5000,
+      status: "confirmed",
+      updatedAt: serverTimestamp(),
+    });
+    await assertFails(
+      setDoc(ref, { ...artwork(), clientRevision: 1, confirmedQuantity: 120 }),
+    );
+    await assertSucceeds(
+      setDoc(ref, { ...artwork(), clientRevision: 1, confirmedQuantity: 90 }),
+    );
+  });
+  it("registra pedidos por diseño, cuenta cada par una vez y protege su historial", async () => {
+    const client = env.authenticatedContext("client-a").firestore();
+    const owner = env.authenticatedContext("owner").firestore();
+    await setDoc(doc(client, "orders/usage-one"), order());
+    await setDoc(doc(client, "orders/usage-two"), order());
+    const designRef = doc(owner, "designs/design-one");
+    await setDoc(designRef, design());
+    const version = (await getDoc(designRef)).data()!.updatedAt;
+    const useDesign = (orderId: string) =>
+      runTransaction(owner, async (transaction) => {
+        const currentDesign = await transaction.get(designRef);
+        const usageRef = doc(owner, "designUsage/design-one/orders", orderId);
+        const previousUsage = await transaction.get(usageRef);
+        transaction.set(usageRef, {
+          orderId,
+          customerName: details.customerName,
+          code: "INV-1234ABCD",
+          usedAt: serverTimestamp(),
+        });
+        transaction.update(designRef, {
+          ...(previousUsage.exists()
+            ? {}
+            : { useCount: (currentDesign.data()!.useCount || 0) + 1 }),
+          lastUsedAt: serverTimestamp(),
+        });
+      });
+    await assertSucceeds(useDesign("usage-one"));
+    await assertSucceeds(useDesign("usage-one"));
+    expect((await getDoc(designRef)).data()!.useCount).toBe(1);
+    await assertSucceeds(useDesign("usage-two"));
+    const usedDesign = (await getDoc(designRef)).data()!;
+    expect(usedDesign.useCount).toBe(2);
+    expect(usedDesign.updatedAt.isEqual(version)).toBe(true);
+    await assertSucceeds(
+      getDocs(collection(owner, "designUsage/design-one/orders")),
+    );
+    await assertFails(
+      getDocs(collection(client, "designUsage/design-one/orders")),
+    );
+    await assertFails(
+      getDoc(doc(client, "designUsage/design-one/orders/usage-one")),
+    );
+    await assertFails(
+      setDoc(doc(client, "designUsage/design-one/orders/usage-one"), {
+        orderId: "usage-one",
+        customerName: details.customerName,
+        code: "INV-1234ABCD",
+        usedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      setDoc(doc(owner, "designUsage/design-one/orders/usage-one"), {
+        orderId: "usage-one",
+        customerName: "Otra Persona",
+        code: "INV-1234ABCD",
+        usedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      updateDoc(designRef, { useCount: 10, lastUsedAt: serverTimestamp() }),
+    );
+    await assertFails(
+      updateDoc(designRef, {
+        name: "Otro nombre",
+        useCount: 3,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(designRef, {
+        name: "Nombre corregido",
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+  it("permite marcar un diseño para borrarlo y bloquea su reutilización o reactivación", async () => {
+    const client = env.authenticatedContext("client-a").firestore();
+    const owner = env.authenticatedContext("owner").firestore();
+    const ref = doc(owner, "designs/design-one");
+    await setDoc(ref, design());
+    await setDoc(doc(client, "orders/art-order"), order());
+    await assertFails(
+      updateDoc(doc(client, "designs/design-one"), { deleting: true }),
+    );
+    await assertSucceeds(updateDoc(ref, { deleting: true }));
+    await assertFails(updateDoc(ref, { deleting: false }));
+    await assertFails(
+      updateDoc(ref, { name: "Nuevo nombre", updatedAt: serverTimestamp() }),
+    );
+    await assertFails(
+      updateDoc(ref, { useCount: 1, lastUsedAt: serverTimestamp() }),
+    );
+    await assertFails(setDoc(doc(owner, "orderArtwork/art-order"), artwork()));
+    await assertFails(
+      setDoc(doc(owner, "designUsage/design-one/orders/art-order"), {
+        orderId: "art-order",
+        customerName: details.customerName,
+        code: "INV-1234ABCD",
+        usedAt: serverTimestamp(),
+      }),
+    );
+    await assertSucceeds(deleteDoc(ref));
   });
   it("impide cambiar el propietario incluso a un administrador", async () => {
     await setDoc(

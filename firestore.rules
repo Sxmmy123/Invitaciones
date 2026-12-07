@@ -39,7 +39,7 @@ service cloud.firestore {
     }
     function validDesign(d, id) {
       return id.matches('[A-Za-z0-9_-]{1,100}')
-        && d.keys().hasOnly(['name','width','height','printWidthMm','printHeightMm','backgroundPath','originalPath','fontAssets','regions','createdBy','createdAt','updatedAt'])
+        && d.keys().hasOnly(['name','width','height','printWidthMm','printHeightMm','backgroundPath','originalPath','fontAssets','regions','createdBy','createdAt','updatedAt','useCount','lastUsedAt','deleting'])
         && stringMax(d.name,120) && d.name.size() >= 3
         && d.width is int && d.width > 0 && d.width <= 20000
         && d.height is int && d.height > 0 && d.height <= 20000
@@ -53,7 +53,10 @@ service cloud.firestore {
         && designFontAt(d.fontAssets,3,id) && designFontAt(d.fontAssets,4,id) && designFontAt(d.fontAssets,5,id)
         && designFontAt(d.fontAssets,6,id) && designFontAt(d.fontAssets,7,id) && designFontAt(d.fontAssets,8,id)
         && designFontAt(d.fontAssets,9,id) && designFontAt(d.fontAssets,10,id) && designFontAt(d.fontAssets,11,id)
-        && d.createdBy is string && d.createdAt is timestamp && d.updatedAt is timestamp;
+        && d.createdBy is string && d.createdAt is timestamp && d.updatedAt is timestamp
+        && d.get('useCount',0) is int && d.get('useCount',0) >= 0
+        && (d.get('lastUsedAt',null) == null || d.lastUsedAt is timestamp)
+        && d.get('deleting',false) is bool;
     }
     function validProfile(profile) {
       let kind = profile.get('kind', 'team');
@@ -185,12 +188,66 @@ service cloud.firestore {
     match /designs/{id} {
       allow read, delete: if admin();
       allow create: if admin() && validDesign(request.resource.data,id)
+        && request.resource.data.get('useCount',0) == 0 && request.resource.data.get('lastUsedAt',null) == null
+        && request.resource.data.get('deleting',false) == false
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
       allow update: if admin() && validDesign(request.resource.data,id)
+        && resource.data.get('deleting',false) == false
+        && request.resource.data.get('useCount',0) == resource.data.get('useCount',0)
+        && request.resource.data.get('lastUsedAt',null) == resource.data.get('lastUsedAt',null)
+        && request.resource.data.get('deleting',false) == resource.data.get('deleting',false)
         && request.resource.data.createdBy == resource.data.createdBy
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.updatedAt == request.time;
+      allow update: if admin() && resource.data.get('deleting',false) == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['useCount','lastUsedAt'])
+        && request.resource.data.useCount is int
+        && request.resource.data.useCount == resource.data.get('useCount',0) + 1
+        && request.resource.data.lastUsedAt == request.time;
+      allow update: if admin() && resource.data.get('deleting',false) == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastUsedAt'])
+        && request.resource.data.lastUsedAt == request.time;
+      allow update: if admin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleting'])
+        && request.resource.data.deleting == true;
+    }
+    match /designUsage/{designId}/orders/{orderId} {
+      function validUsage(d) {
+        let order = get(/databases/$(database)/documents/orders/$(orderId)).data;
+        return d.keys().hasOnly(['orderId','customerName','code','usedAt'])
+          && d.orderId == orderId && d.customerName == order.customerName && d.code == order.code
+          && d.usedAt == request.time
+          && get(/databases/$(database)/documents/designs/$(designId)).data.get('deleting',false) == false;
+      }
+      allow read: if admin();
+      allow create, update: if admin()
+        && exists(/databases/$(database)/documents/orders/$(orderId))
+        && exists(/databases/$(database)/documents/designs/$(designId)) && validUsage(request.resource.data);
+      allow delete: if false;
+    }
+    match /orderArtwork/{orderId} {
+      function validArtwork(d) {
+        let order = get(/databases/$(database)/documents/orders/$(orderId)).data;
+        let quantity = order.confirmedQuantity == null ? order.requestedQuantity : order.confirmedQuantity;
+        return orderId.matches('[A-Za-z0-9_-]{1,180}')
+          && d.keys().hasOnly(['orderId','path','designId','designName','clientRevision','confirmedQuantity','printWidthMm','printHeightMm','createdBy','createdAt'])
+          && d.orderId == orderId
+          && d.path is string && d.path.matches('orders/' + orderId + '/artwork/[A-Za-z0-9_-]+[.]png')
+          && d.designId is string && d.designId.matches('[A-Za-z0-9_-]{1,100}')
+          && exists(/databases/$(database)/documents/designs/$(d.designId))
+          && get(/databases/$(database)/documents/designs/$(d.designId)).data.get('deleting',false) == false
+          && stringMax(d.designName,120) && d.designName.size() >= 3
+          && d.clientRevision is int && d.clientRevision >= 0 && d.clientRevision == order.get('clientRevision',0)
+          && d.confirmedQuantity is int && d.confirmedQuantity > 0 && d.confirmedQuantity <= 10000 && d.confirmedQuantity == quantity
+          && (d.printWidthMm is int || d.printWidthMm is float) && d.printWidthMm > 0 && d.printWidthMm <= 2000
+          && (d.printHeightMm is int || d.printHeightMm is float) && d.printHeightMm > 0 && d.printHeightMm <= 2000
+          && d.createdBy == request.auth.uid && d.createdAt == request.time;
+      }
+      allow read: if admin();
+      allow create, update: if admin() && exists(/databases/$(database)/documents/orders/$(orderId))
+        && validArtwork(request.resource.data);
+      allow delete: if false;
     }
   }
 }

@@ -75,7 +75,16 @@ export type DesignTemplate = z.infer<typeof designSchema> & {
   createdBy: string;
   createdAt?: { seconds: number } | null;
   updatedAt?: { seconds: number } | null;
+  useCount?: number;
+  lastUsedAt?: { seconds: number } | null;
+  deleting?: boolean;
 };
+export interface DesignUsage {
+  orderId: string;
+  customerName: string;
+  code: string;
+  usedAt?: { seconds: number; nanoseconds?: number } | null;
+}
 
 export function orderDesignValues(order: Order): Record<string, string> {
   const d = order.details;
