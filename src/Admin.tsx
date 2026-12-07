@@ -6,14 +6,32 @@ import {
   QrCode,
   Search,
   ShieldCheck,
+  UserCheck,
   UserPlus,
+  UserRoundX,
   Users,
 } from "lucide-react";
 import QRCode from "qrcode";
 import { useSession, useToast } from "./context";
-import { errorMessage, grantAdmin, watchAdmins, watchUsers } from "./services";
+import {
+  errorMessage,
+  grantAdmin,
+  setClientEnabled,
+  watchAdmins,
+  watchUsers,
+} from "./services";
 import { publicUrl, type Admin, type Profile } from "./model";
 import { Brand, Empty, Loading, Sheet } from "./ui";
+
+function isTeamAccount(profile: Profile) {
+  return (
+    profile.kind !== "client" &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email || "") &&
+    !profile.email.toLowerCase().endsWith("@acceso.invita.invalid")
+  );
+}
+
+const teamRegistrationUrl = new URL("#/admin/ingresar", publicUrl).href;
 
 export function UserManagement() {
   const { admin, loading, user, roleLoading } = useSession(),
@@ -24,6 +42,7 @@ export function UserManagement() {
     [search, setSearch] = useState(""),
     [open, setOpen] = useState(false),
     [candidate, setCandidate] = useState<Profile | null>(null),
+    [disableCandidate, setDisableCandidate] = useState<Profile | null>(null),
     [busy, setBusy] = useState(false),
     [loaded, setLoaded] = useState(false);
   useEffect(() => {
@@ -48,7 +67,7 @@ export function UserManagement() {
       <Navigate to={user ? "/admin/sin-acceso" : "/admin/ingresar"} replace />
     );
   async function promote() {
-    if (!candidate) return;
+    if (!candidate || !isTeamAccount(candidate)) return;
     setBusy(true);
     try {
       await grantAdmin(candidate);
@@ -61,15 +80,36 @@ export function UserManagement() {
       setBusy(false);
     }
   }
+  async function changeClientAccess(profile: Profile, enabled: boolean) {
+    if (profile.kind !== "client") return;
+    setBusy(true);
+    try {
+      await setClientEnabled(profile, enabled);
+      toast(
+        "Acceso " +
+          (enabled ? "habilitado" : "deshabilitado") +
+          " para " +
+          profile.name +
+          ".",
+      );
+      setDisableCandidate(null);
+    } catch (e) {
+      toast(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   function find(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const email = String(new FormData(e.currentTarget).get("email"))
       .trim()
       .toLowerCase();
-    const found = users.find((u) => u.email.toLowerCase() === email);
+    const found = users.find(
+      (u) => isTeamAccount(u) && u.email.toLowerCase() === email,
+    );
     if (!found) {
       toast(
-        "Ese correo aún no tiene una cuenta. Debe registrarse primero en la página.",
+        "Ese correo aún no tiene una cuenta de equipo. Debe registrarse primero desde el acceso de administración.",
       );
       return;
     }
@@ -80,7 +120,9 @@ export function UserManagement() {
     setCandidate(found);
   }
   const filtered = users.filter((u) =>
-    (u.name + " " + u.email).toLowerCase().includes(search.toLowerCase()),
+    (u.name + " " + (u.kind === "client" ? "" : u.email || ""))
+      .toLowerCase()
+      .includes(search.toLowerCase()),
   );
   return (
     <>
@@ -91,7 +133,8 @@ export function UserManagement() {
           </span>
           <h1>Usuarios y equipo.</h1>
           <p className="page-description">
-            Gestiona las cuentas registradas y agrega administradores.
+            Gestiona el acceso de tus clientes y agrega administradores al
+            equipo.
           </p>
         </div>
         <button className="button primary" onClick={() => setOpen(true)}>
@@ -106,7 +149,7 @@ export function UserManagement() {
             Cuentas registradas
           </span>
           <strong>{users.length}</strong>
-          <small>Clientes con nombre y correo</small>
+          <small>Clientes por nombre y cuentas del equipo</small>
         </div>
         <div className="stat-card">
           <span>
@@ -140,27 +183,58 @@ export function UserManagement() {
         <Empty
           icon={Users}
           title="No hay usuarios para mostrar."
-          text="Las cuentas aparecerán aquí cuando los clientes completen su registro."
+          text="Los clientes aparecerán aquí cuando ingresen con su nombre y apellido."
         />
       ) : (
         <div className="users-list">
           {filtered.map((u) => {
             const role = admins.find((a) => a.uid === u.uid);
+            const client = u.kind === "client";
             return (
               <div className="user-row" key={u.uid}>
                 <span className="avatar">{u.name.charAt(0)}</span>
                 <div>
                   <strong>{u.name}</strong>
-                  <span>{u.email}</span>
+                  <span>
+                    {client ? "Acceso con nombre y apellido" : u.email}
+                  </span>
                 </div>
                 <span className={"badge " + (role ? "admin-badge" : "")}>
-                  {role?.role === "owner"
-                    ? "Propietario"
-                    : role
-                      ? "Administrador"
-                      : "Cliente"}
+                  {client && u.enabled === false
+                    ? "Deshabilitado"
+                    : role?.role === "owner"
+                      ? "Propietario"
+                      : role
+                        ? "Administrador"
+                        : client
+                          ? "Cliente"
+                          : "Equipo por habilitar"}
                 </span>
-                {!role && (
+                {client ? (
+                  <button
+                    className="button secondary small"
+                    disabled={busy}
+                    aria-label={
+                      (u.enabled === false
+                        ? "Habilitar acceso de "
+                        : "Deshabilitar acceso de ") + u.name
+                    }
+                    onClick={() =>
+                      u.enabled === false
+                        ? changeClientAccess(u, true)
+                        : setDisableCandidate(u)
+                    }
+                  >
+                    {u.enabled === false ? (
+                      <UserCheck size={15} />
+                    ) : (
+                      <UserRoundX size={15} />
+                    )}
+                    {u.enabled === false
+                      ? "Habilitar acceso"
+                      : "Deshabilitar acceso"}
+                  </button>
+                ) : !role && isTeamAccount(u) ? (
                   <button
                     className="button secondary small"
                     onClick={() => setCandidate(u)}
@@ -168,21 +242,22 @@ export function UserManagement() {
                     <ShieldCheck size={15} />
                     Hacer admin
                   </button>
-                )}
+                ) : null}
               </div>
             );
           })}
         </div>
       )}
       <p className="field-hint">
-        Las sesiones anónimas se convierten en cuentas al registrarse. Cada
+        Los clientes ingresan con su nombre y apellido desde cualquier
+        dispositivo. Puedes deshabilitar su acceso conservando sus pedidos. Cada
         administrador puede ver pedidos y usuarios y agregar miembros al equipo.
       </p>
       <Sheet
         open={open && !candidate}
         onOpenChange={setOpen}
         title="Agregar administrador"
-        description="La persona debe tener una cuenta registrada en Invita."
+        description="La persona debe tener una cuenta de equipo con correo y contraseña. Las cuentas de clientes no pueden convertirse en administradores."
       >
         <form onSubmit={find} className="stack">
           <label>
@@ -197,7 +272,66 @@ export function UserManagement() {
           <button type="submit" className="button primary full">
             Buscar cuenta
           </button>
+          <p className="field-hint">
+            Comparte este enlace para que la otra persona lo abra desde su
+            dispositivo y elija «Registrar cuenta para el equipo». Después,
+            busca aquí su correo para habilitarla.
+          </p>
+          <label>
+            Enlace de acceso para el equipo
+            <input
+              readOnly
+              value={teamRegistrationUrl}
+              onFocus={(e) => e.currentTarget.select()}
+            />
+          </label>
+          <button
+            type="button"
+            className="button secondary full"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(teamRegistrationUrl);
+                toast("Enlace del equipo copiado.");
+              } catch {
+                toast("Selecciona y copia el enlace visible para compartirlo.");
+              }
+            }}
+          >
+            Copiar enlace para el equipo
+          </button>
         </form>
+      </Sheet>
+      <Sheet
+        open={!!disableCandidate}
+        onOpenChange={(v) => !v && !busy && setDisableCandidate(null)}
+        title="Deshabilitar acceso del cliente"
+        description="El cliente no podrá consultar o editar sus pedidos ni enviar nuevos pedidos hasta que vuelvas a habilitar su acceso. Sus pedidos y datos se conservarán."
+      >
+        <div className="candidate">
+          <span className="avatar large">
+            {disableCandidate?.name.charAt(0)}
+          </span>
+          <strong>{disableCandidate?.name}</strong>
+        </div>
+        <div className="actions">
+          <button
+            className="button secondary"
+            disabled={busy}
+            onClick={() => setDisableCandidate(null)}
+          >
+            Cancelar
+          </button>
+          <button
+            className="button primary"
+            disabled={busy}
+            onClick={() =>
+              disableCandidate && changeClientAccess(disableCandidate, false)
+            }
+          >
+            {busy ? <span className="spinner" /> : <UserRoundX size={17} />}
+            Deshabilitar acceso
+          </button>
+        </div>
       </Sheet>
       <Sheet
         open={!!candidate}
@@ -369,7 +503,7 @@ export function NoAccess() {
       <Empty
         icon={ShieldCheck}
         title="Esta cuenta no es administradora."
-        text="Pide al propietario que habilite tu correo desde el módulo de usuarios. Puedes seguir usando tu cuenta como cliente."
+        text="El panel está reservado al equipo. Para administrar, registra una cuenta de equipo desde el ingreso de administración y pide al propietario que habilite su acceso."
       >
         <Link className="button primary" to="/pedidos">
           Ir a mis pedidos

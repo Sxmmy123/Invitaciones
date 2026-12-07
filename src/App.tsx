@@ -13,9 +13,7 @@ import {
   ClipboardList,
   GraduationCap,
   LayoutDashboard,
-  LogIn,
   LogOut,
-  Mail,
   Menu,
   Plus,
   QrCode,
@@ -28,21 +26,29 @@ import {
 } from "lucide-react";
 import { useSession, useToast } from "./context";
 import { errorMessage, logout } from "./services";
-import { Brand, Loading, Onboarding, PwaNotice, Sheet } from "./ui";
+import { Brand, Loading, Onboarding, PwaNotice } from "./ui";
 import { AuthPage } from "./Auth";
-import InvitationForm from "./InvitationForm";
+import InvitationForm, { EditInvitation } from "./InvitationForm";
+import ClientEditNotifications from "./ClientEditNotifications";
 import { Orders } from "./Orders";
 import { NoAccess, QrPage, UserManagement } from "./Admin";
 
 export default function App() {
-  const { user, admin, loading } = useSession(),
+  const {
+      user,
+      admin,
+      profile,
+      loading,
+      roleLoading,
+      profileLoading,
+      authBusy,
+    } = useSession(),
     location = useLocation(),
     navigate = useNavigate(),
     toast = useToast();
   const adminArea = location.pathname.startsWith("/admin");
   const [menu, setMenu] = useState(false),
     [help, setHelp] = useState(false),
-    [leave, setLeave] = useState(false),
     [offline, setOffline] = useState(!navigator.onLine);
   useEffect(() => {
     const online = () => setOffline(!navigator.onLine);
@@ -69,32 +75,96 @@ export default function App() {
           { to: "/pedidos", label: "Mis pedidos", icon: ClipboardList },
           {
             to: "/ingresar",
-            label: user && !user.isAnonymous ? "Mi cuenta" : "Ingresar",
+            label: "Mi cuenta",
             icon: UserRound,
           },
         ];
   const title =
     location.pathname === "/nuevo"
       ? "Nueva invitación"
-      : location.pathname === "/pedidos"
-        ? "Mis pedidos"
-        : location.pathname === "/admin/usuarios"
-          ? "Usuarios y equipo"
-          : location.pathname === "/admin/qr"
-            ? "Código QR"
-            : adminArea
-              ? "Administración"
-              : "Mi cuenta";
+      : /^\/pedidos\/[^/]+\/editar$/.test(location.pathname)
+        ? "Editar invitación"
+        : location.pathname === "/pedidos"
+          ? "Mis pedidos"
+          : location.pathname === "/admin/usuarios"
+            ? "Usuarios y equipo"
+            : location.pathname === "/admin/qr"
+              ? "Código QR"
+              : adminArea
+                ? "Administración"
+                : "Mi cuenta";
   async function signOut() {
     try {
       await logout();
-      setLeave(false);
       navigate("/ingresar");
       toast("Cerraste tu sesión.");
     } catch (e) {
       toast(errorMessage(e));
     }
   }
+  const entry = (content: React.ReactNode) => (
+    <div className="entry-page">
+      <header className="entry-header">
+        <Link to="/ingresar" aria-label="Invita Studio, inicio">
+          <Brand />
+        </Link>
+        <span>UN DETALLE. UN GRAN RECUERDO.</span>
+      </header>
+      <main className="entry-content">{content}</main>
+      <footer className="entry-footer">
+        Invita Studio · Cada celebración empieza contigo.
+      </footer>
+      <PwaNotice />
+    </div>
+  );
+  if (loading || (!authBusy && (roleLoading || profileLoading)))
+    return entry(<Loading />);
+  if (
+    profile?.enabled === false &&
+    !admin &&
+    !authBusy &&
+    location.pathname !== "/admin/ingresar"
+  )
+    return entry(
+      <div className="narrow page-top">
+        <ShieldCheck size={34} />
+        <h1>Acceso deshabilitado.</h1>
+        <p className="page-description">
+          El equipo cerró el acceso de {profile.name}. Tus pedidos siguen
+          registrados. Contacta al administrador si necesitas hacer otra
+          modificación.
+        </p>
+        <button className="button secondary" onClick={signOut}>
+          Volver al ingreso
+        </button>
+        <p>
+          <Link className="text-link" to="/admin/ingresar">
+            Administración
+          </Link>
+        </p>
+      </div>,
+    );
+  if (
+    !user ||
+    (!profile && !admin) ||
+    authBusy ||
+    location.pathname === "/admin/ingresar"
+  )
+    return entry(
+      <Routes>
+        <Route path="/ingresar" element={<AuthPage entry />} />
+        <Route path="/admin/ingresar" element={<AuthPage adminLogin entry />} />
+        <Route
+          path="*"
+          element={
+            <Navigate
+              to={adminArea ? "/admin/ingresar" : "/ingresar"}
+              replace
+            />
+          }
+        />
+      </Routes>,
+    );
   const sidebar = (
     <>
       <Link
@@ -149,9 +219,7 @@ export default function App() {
           </Link>
         )}
         {user && (
-          <button
-            onClick={() => (user.isAnonymous ? setLeave(true) : signOut())}
-          >
+          <button onClick={signOut}>
             <LogOut size={18} />
             Cerrar sesión
           </button>
@@ -214,16 +282,15 @@ export default function App() {
                   .toUpperCase()}
               </span>
               <span>
-                {user?.displayName?.split(" ")[0] ||
+                {profile?.name ||
+                  user?.displayName ||
                   (admin ? "Admin" : "Tu espacio")}
                 <small>
                   {adminArea && admin
                     ? "Administrador"
-                    : user?.isAnonymous
-                      ? "Sesión de invitado"
-                      : user
-                        ? "Cliente"
-                        : "Bienvenido"}
+                    : user
+                      ? "Cliente"
+                      : "Bienvenido"}
                 </small>
               </span>
             </Link>
@@ -241,8 +308,15 @@ export default function App() {
             <Loading />
           ) : (
             <Routes>
-              <Route path="/" element={<Navigate to="/nuevo" replace />} />
-              <Route path="/nuevo" element={<InvitationForm />} />
+              <Route
+                path="/"
+                element={<Navigate to={admin ? "/admin" : "/nuevo"} replace />}
+              />
+              <Route
+                path="/nuevo"
+                element={<InvitationForm key={user?.uid} />}
+              />
+              <Route path="/pedidos/:id/editar" element={<EditInvitation />} />
               <Route path="/pedidos" element={<Orders />} />
               <Route path="/ingresar" element={<AuthPage />} />
               <Route path="/admin/ingresar" element={<AuthPage adminLogin />} />
@@ -292,27 +366,8 @@ export default function App() {
         ))}
       </nav>
       <PwaNotice />
+      <ClientEditNotifications />
       <Onboarding open={help} onOpenChange={setHelp} />
-      <Sheet
-        open={leave}
-        onOpenChange={setLeave}
-        title="Conserva tus pedidos antes de salir"
-        description="Tu sesión es anónima. Si cierras sesión, perderás el acceso a estos pedidos desde este dispositivo."
-      >
-        <div className="stack">
-          <Link
-            to="/ingresar"
-            state={{ register: true }}
-            className="button primary"
-            onClick={() => setLeave(false)}
-          >
-            Crear mi cuenta y conservarlos
-          </Link>
-          <button className="button secondary" onClick={signOut}>
-            Cerrar sesión de todas formas
-          </button>
-        </div>
-      </Sheet>
     </div>
   );
 }

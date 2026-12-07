@@ -4,10 +4,33 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function admin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
     function stringMax(v, n) { return v is string && v.size() <= n; }
+    function validFullName(name) {
+      return stringMax(name,100) && name.size() >= 3
+        && name.matches('[^\\s]+(\\s+[^\\s]+)+');
+    }
+    function reservedClientEmail(email) {
+      return email is string && email.matches('.*@acceso[.]invita[.]invalid');
+    }
+    function validProfile(profile) {
+      let kind = profile.get('kind', 'team');
+      return profile.keys().hasOnly(['name','email','kind','enabled','createdAt'])
+        && validFullName(profile.name)
+        && profile.email is string && profile.email.size() > 0
+        && profile.email == request.auth.token.get('email', '')
+        && profile.createdAt == request.time
+        && (
+          (kind == 'client' && profile.get('enabled', false) == true
+            && profile.email.matches('cliente[.][a-f0-9]{64}@acceso[.]invita[.]invalid'))
+          || (kind == 'team' && profile.get('enabled', true) == true && !reservedClientEmail(profile.email))
+        );
+    }
+    function activeProfile() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('enabled', true) != false;
+    }
     function validSponsor(s) {
-      let type = s.type;
-      let name = s.name;
-      return s is map && s.keys().hasOnly(['type','name']) && type is string && type.size() > 0 && type.size() <= 60 && name is string && name.size() >= 3 && name.size() <= 160;
+      return s is map && s.keys().hasOnly(['type','name'])
+        && s.type.matches('(?s).{1,60}') && s.name.matches('(?s).{3,160}');
     }
     function sponsorAt(s, i) { return s.size() <= i || validSponsor(s[i]); }
     function validDetails(d) {
@@ -37,11 +60,12 @@ service cloud.firestore {
     match /users/{uid} {
       allow get: if signedIn() && (request.auth.uid == uid || admin());
       allow list: if admin();
-      allow create, update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name','email','createdAt'])
-        && stringMax(request.resource.data.name,100)
-        && request.resource.data.email == request.auth.token.email
-        && request.resource.data.createdAt == request.time;
+      allow create: if signedIn() && request.auth.uid == uid
+        && validProfile(request.resource.data);
+      allow update: if (signedIn() && request.auth.uid == uid && request.resource.data == resource.data)
+        || (admin() && resource.data.get('kind', 'team') == 'client'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['enabled'])
+          && request.resource.data.enabled is bool);
       allow delete: if false;
     }
     match /admins/{uid} {
@@ -53,13 +77,25 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && request.resource.data.createdBy == request.auth.uid
         && exists(/databases/$(database)/documents/users/$(uid))
+        && request.resource.data.email is string && request.resource.data.email.size() > 0
+        && get(/databases/$(database)/documents/users/$(uid)).data.get('kind', 'team') != 'client'
+        && !reservedClientEmail(request.resource.data.email)
         && request.resource.data.email == get(/databases/$(database)/documents/users/$(uid)).data.email
         && request.resource.data.name == get(/databases/$(database)/documents/users/$(uid)).data.name;
       allow update, delete: if false;
+      match /editReceipts/{orderId} {
+        allow read: if admin() && request.auth.uid == uid;
+        allow create, update: if admin() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['revision','readAt'])
+          && request.resource.data.revision is int && request.resource.data.revision >= 1
+          && request.resource.data.readAt == request.time;
+        allow delete: if false;
+      }
     }
     match /orders/{id} {
-      allow read: if signedIn() && (resource.data.ownerId == request.auth.uid || admin());
+      allow read: if signedIn() && (admin() || (resource.data.ownerId == request.auth.uid && activeProfile()));
       allow create: if signedIn()
+        && (activeProfile() || admin())
         && request.resource.data.keys().hasOnly(['ownerId','code','customerName','phone','details','requestedQuantity','confirmedQuantity','unitPriceCents','depositCents','status','adminNotes','createdAt','updatedAt'])
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.code.matches('INV-[A-F0-9]{8}')
@@ -81,6 +117,16 @@ service cloud.firestore {
         && request.resource.data.depositCents <= request.resource.data.confirmedQuantity * request.resource.data.unitPriceCents
         && request.resource.data.status in ['received','confirmed','production','ready','delivered']
         && stringMax(request.resource.data.adminNotes,1500)
+        && request.resource.data.updatedAt == request.time;
+      allow update: if activeProfile() && resource.data.ownerId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['details','customerName','phone','requestedQuantity','updatedAt','clientRevision','clientEditedAt'])
+        && request.resource.data.customerName == request.resource.data.details.customerName
+        && request.resource.data.phone == request.resource.data.details.phone
+        && request.resource.data.requestedQuantity == request.resource.data.details.quantity
+        && validDetails(request.resource.data.details)
+        && request.resource.data.clientRevision is int
+        && request.resource.data.clientRevision == resource.data.get('clientRevision', 0) + 1
+        && request.resource.data.clientEditedAt == request.time
         && request.resource.data.updatedAt == request.time;
       allow delete: if false;
     }

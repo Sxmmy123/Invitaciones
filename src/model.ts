@@ -94,11 +94,15 @@ export interface Order {
   adminNotes: string;
   createdAt: { seconds: number } | null;
   updatedAt: { seconds: number } | null;
+  clientRevision?: number;
+  clientEditedAt?: { seconds: number } | null;
 }
 export interface Profile {
   uid: string;
   name: string;
   email: string;
+  kind?: "client" | "team";
+  enabled?: boolean;
   createdAt?: unknown;
 }
 export interface Admin {

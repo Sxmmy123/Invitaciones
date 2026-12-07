@@ -1,16 +1,16 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { motion } from "motion/react";
 import {
   Check,
   ChevronRight,
   ClipboardList,
   GraduationCap,
-  Mail,
   Plus,
   Search,
   SlidersHorizontal,
   Wallet,
+  UserRound,
 } from "lucide-react";
 import { useSession, useToast } from "./context";
 import { errorMessage, updateOrder, watchOrders } from "./services";
@@ -26,6 +26,8 @@ export function Orders({ adminView = false }: { adminView?: boolean }) {
     [status, setStatus] = useState("all"),
     [selected, setSelected] = useState<string | null>(null),
     [filters, setFilters] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedOrder = searchParams.get("pedido");
   useEffect(() => {
     if (!user || (adminView && !admin)) return;
     setLoaded(false);
@@ -42,6 +44,23 @@ export function Orders({ adminView = false }: { adminView?: boolean }) {
       },
     );
   }, [user?.uid, adminView, admin?.uid]);
+  useEffect(() => {
+    if (
+      adminView &&
+      loaded &&
+      requestedOrder &&
+      orders.some((order) => order.id === requestedOrder)
+    )
+      setSelected(requestedOrder);
+  }, [adminView, loaded, requestedOrder, orders]);
+  function closeDetails() {
+    setSelected(null);
+    if (adminView && searchParams.has("pedido")) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("pedido");
+      setSearchParams(nextParams, { replace: true });
+    }
+  }
   if (loading || (adminView && roleLoading)) return <Loading />;
   if (adminView && !admin)
     return (
@@ -136,15 +155,15 @@ export function Orders({ adminView = false }: { adminView?: boolean }) {
           </div>
         </div>
       )}
-      {user.isAnonymous && !adminView && (
+      {!adminView && (
         <div className="banner">
-          <LockIcon />
+          <UserRound size={23} strokeWidth={1.4} />
           <p>
-            <strong>Conserva tus pedidos.</strong> Crea tu cuenta para verlos
-            desde otro dispositivo.
+            <strong>Tus pedidos, con tu nombre.</strong> Para consultarlos desde
+            otro dispositivo, ingresa con el mismo nombre y apellido.
           </p>
-          <Link to="/ingresar" state={{ register: true }} className="text-link">
-            Crear cuenta
+          <Link to="/ingresar" className="text-link">
+            Mi cuenta
           </Link>
         </div>
       )}
@@ -277,9 +296,10 @@ export function Orders({ adminView = false }: { adminView?: boolean }) {
       )}
       {current && (
         <OrderDetails
+          key={current.id}
           order={current}
           adminView={adminView}
-          close={() => setSelected(null)}
+          close={closeDetails}
         />
       )}
       <Sheet open={filters} onOpenChange={setFilters} title="Filtrar pedidos">
@@ -308,9 +328,6 @@ export function Orders({ adminView = false }: { adminView?: boolean }) {
       )}
     </>
   );
-}
-function LockIcon() {
-  return <Mail size={23} strokeWidth={1.4} />;
 }
 function OrderDetails({
   order: o,
@@ -501,6 +518,12 @@ function OrderDetails({
         </form>
       ) : (
         <>
+          <Link
+            to={"/pedidos/" + o.id + "/editar"}
+            className="button secondary full"
+          >
+            Editar invitación
+          </Link>
           <div className="payment-summary">
             <span>
               Cantidad confirmada

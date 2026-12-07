@@ -5,7 +5,6 @@ import {
   linkWithCredential,
   sendEmailVerification,
   sendPasswordResetEmail,
-  signInAnonymously,
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
@@ -15,6 +14,7 @@ import {
   collection,
   doc,
   getDoc,
+  runTransaction,
   onSnapshot,
   query,
   serverTimestamp,
@@ -31,13 +31,85 @@ import {
   type OrderStatus,
   type Profile,
 } from "./model";
+import { clientCredentials } from "./username";
 
-export async function startGuest(name: string) {
+export async function registerClient(name: string) {
+  const credentials = await clientCredentials(name);
   await authReady;
-  if (!auth.currentUser) await signInAnonymously(auth);
-  if (auth.currentUser?.isAnonymous)
-    await updateProfile(auth.currentUser, { displayName: name.trim() });
-  return auth.currentUser!;
+  try {
+    const current = auth.currentUser;
+    const result = current?.isAnonymous
+      ? await linkWithCredential(
+          current,
+          EmailAuthProvider.credential(credentials.email, credentials.password),
+        )
+      : await createUserWithEmailAndPassword(
+          auth,
+          credentials.email,
+          credentials.password,
+        );
+    await updateProfile(result.user, { displayName: credentials.name });
+    await setDoc(doc(db, "users", result.user.uid), {
+      name: credentials.name,
+      email: credentials.email,
+      kind: "client",
+      enabled: true,
+      createdAt: serverTimestamp(),
+    });
+    return result.user;
+  } catch (e) {
+    if (
+      ["auth/email-already-in-use", "auth/credential-already-in-use"].includes(
+        (e as { code?: string }).code || "",
+      )
+    )
+      throw new Error(
+        "Este nombre ya está registrado. Usa Ingresar si es tu cuenta; si pertenece a otra persona, añade tu segundo apellido.",
+      );
+    throw e;
+  }
+}
+export async function loginClient(name: string) {
+  const credentials = await clientCredentials(name);
+  await authReady;
+  let result;
+  try {
+    result = await signInWithEmailAndPassword(
+      auth,
+      credentials.email,
+      credentials.password,
+    );
+  } catch (e) {
+    if (
+      [
+        "auth/invalid-credential",
+        "auth/user-not-found",
+        "auth/wrong-password",
+      ].includes((e as { code?: string }).code || "")
+    )
+      throw new Error(
+        "No encontramos ese nombre. Escríbelo igual que al registrarte o elige Registrarme.",
+      );
+    throw e;
+  }
+  const ref = doc(db, "users", result.user.uid);
+  const profile = await getDoc(ref);
+  // Recover an interrupted initial registration without overwriting existing identities.
+  if (!profile.exists()) {
+    await updateProfile(result.user, { displayName: credentials.name });
+    await setDoc(ref, {
+      name: credentials.name,
+      email: credentials.email,
+      kind: "client",
+      enabled: true,
+      createdAt: serverTimestamp(),
+    });
+  } else if (profile.data().enabled === false) {
+    throw new Error(
+      "El administrador deshabilitó este acceso. Contacta al equipo si necesitas otra modificación.",
+    );
+  }
+  return result.user;
 }
 export async function register(name: string, email: string, password: string) {
   await authReady;
@@ -54,6 +126,7 @@ export async function register(name: string, email: string, password: string) {
     {
       name: name.trim(),
       email: result.user.email,
+      kind: "team",
       createdAt: serverTimestamp(),
     },
     { merge: true },
@@ -78,7 +151,8 @@ export async function resetPassword(email: string) {
 }
 export async function createOrder(values: Invitation) {
   const details = invitationSchema.parse(values);
-  const user = await startGuest(details.customerName);
+  const user = auth.currentUser;
+  if (!user) throw new Error("Ingresa con tu nombre antes de enviar.");
   const code = "INV-" + crypto.randomUUID().slice(0, 8).toUpperCase();
   const result = await addDoc(collection(db, "orders"), {
     ownerId: user.uid,
@@ -96,6 +170,31 @@ export async function createOrder(values: Invitation) {
     updatedAt: serverTimestamp(),
   });
   return { id: result.id, code };
+}
+export async function getOrder(id: string) {
+  const snap = await getDoc(doc(db, "orders", id));
+  if (!snap.exists()) throw new Error("No encontramos esta invitación.");
+  return { ...snap.data(), id: snap.id } as Order;
+}
+export async function updateClientOrder(id: string, values: Invitation) {
+  if (!navigator.onLine)
+    throw new Error("Necesitas conexión para guardar los cambios.");
+  const details = invitationSchema.parse(values);
+  const ref = doc(db, "orders", id);
+  await runTransaction(db, async (transaction) => {
+    const snap = await transaction.get(ref);
+    if (!snap.exists() || snap.data().ownerId !== auth.currentUser?.uid)
+      throw new Error("No puedes modificar esta invitación.");
+    transaction.update(ref, {
+      details,
+      customerName: details.customerName,
+      phone: details.phone,
+      requestedQuantity: details.quantity,
+      updatedAt: serverTimestamp(),
+      clientEditedAt: serverTimestamp(),
+      clientRevision: (snap.data().clientRevision || 0) + 1,
+    });
+  });
 }
 export function watchOrders(
   uid: string,
@@ -129,6 +228,46 @@ export function watchAdmin(
     (d) => next(d.exists() ? ({ ...d.data(), uid } as Admin) : null),
     error,
   );
+}
+export function watchProfile(
+  uid: string,
+  next: (profile: Profile | null) => void,
+  error: (e: Error) => void,
+) {
+  return onSnapshot(
+    doc(db, "users", uid),
+    (snap) => next(snap.exists() ? ({ ...snap.data(), uid } as Profile) : null),
+    error,
+  );
+}
+export function watchEditReceipts(
+  uid: string,
+  next: (receipts: Record<string, number>) => void,
+  error: (e: Error) => void,
+) {
+  return onSnapshot(
+    collection(db, "admins", uid, "editReceipts"),
+    (snap) =>
+      next(
+        Object.fromEntries(
+          snap.docs.map((d) => [d.id, d.data().revision as number]),
+        ),
+      ),
+    error,
+  );
+}
+export async function acknowledgeClientEdit(uid: string, order: Order) {
+  const ref = doc(db, "admins", uid, "editReceipts", order.id);
+  await runTransaction(db, async (transaction) => {
+    const previous = await transaction.get(ref);
+    transaction.set(ref, {
+      revision: Math.max(
+        previous.data()?.revision || 0,
+        order.clientRevision || 0,
+      ),
+      readAt: serverTimestamp(),
+    });
+  });
 }
 export async function updateOrder(
   id: string,
@@ -179,6 +318,14 @@ export function watchAdmins(
   );
 }
 export async function grantAdmin(profile: Profile) {
+  if (
+    profile.kind === "client" ||
+    !profile.email ||
+    profile.email.endsWith("@acceso.invita.invalid")
+  )
+    throw new Error(
+      "El equipo debe registrarse con correo y contraseña desde el acceso de administración.",
+    );
   const current = await getDoc(doc(db, "admins", profile.uid));
   if (current.exists()) return;
   await setDoc(doc(db, "admins", profile.uid), {
@@ -188,6 +335,11 @@ export async function grantAdmin(profile: Profile) {
     createdAt: serverTimestamp(),
     createdBy: auth.currentUser!.uid,
   });
+}
+export async function setClientEnabled(profile: Profile, enabled: boolean) {
+  if (profile.kind !== "client")
+    throw new Error("Solo puedes cambiar el acceso de un cliente.");
+  await updateDoc(doc(db, "users", profile.uid), { enabled });
 }
 export function errorMessage(error: unknown) {
   const code = (error as { code?: string })?.code;

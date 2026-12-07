@@ -1569,6 +1569,65 @@ a.disabled {
 .success-page > .text-link {
   margin-top: 18px;
 }
+.entry-page {
+  min-height: 100dvh;
+  background:
+    radial-gradient(ellipse at 88% 18%, #eee6ed 0, transparent 45%), #faf9f7;
+  display: flex;
+  flex-direction: column;
+}
+.entry-header {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: 30px 40px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+}
+.entry-header > span {
+  font-size: 0.57rem;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+.entry-content {
+  flex: 1;
+  width: 100%;
+  padding: 18px 40px 40px;
+}
+.entry-content .auth-layout {
+  min-height: calc(100dvh - 210px);
+}
+.entry-footer {
+  padding: 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.65rem;
+}
+#client-access-note {
+  display: block;
+  margin: 0;
+  color: #706874;
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+@media (max-width: 760px) {
+  .entry-header {
+    padding: 24px;
+  }
+  .entry-header > span {
+    display: none;
+  }
+  .entry-content {
+    padding: 10px 24px 30px;
+  }
+  .entry-content .auth-layout {
+    min-height: auto;
+  }
+  .entry-footer {
+    margin-top: auto;
+  }
+}
 .auth-layout {
   display: grid;
   grid-template-columns: minmax(280px, 420px) minmax(280px, 1fr);

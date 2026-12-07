@@ -20,11 +20,22 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { Link } from "react-router-dom";
-import { emptyInvitation, invitationSchema, type Invitation } from "./model";
+import { Link, useParams } from "react-router-dom";
+import {
+  emptyInvitation,
+  invitationSchema,
+  type Invitation,
+  type Order,
+} from "./model";
 import { useSession } from "./context";
-import { createOrder, errorMessage, startGuest } from "./services";
-import { InvitationPaper, Onboarding } from "./ui";
+import {
+  createOrder,
+  errorMessage,
+  getOrder,
+  updateClientOrder,
+} from "./services";
+import { clearDraft, loadDraft, saveDraft } from "./draft";
+import { InvitationPaper, Loading, Onboarding } from "./ui";
 
 const steps = [
   { name: "Datos personales", short: "Personal", icon: Users },
@@ -39,10 +50,47 @@ const stepFields: FieldPath<Invitation>[][] = [
   ["quantity", "notes"],
 ];
 
-export default function InvitationForm() {
+export function EditInvitation() {
+  const { id } = useParams();
+  const [order, setOrder] = useState<Order | null>(null),
+    [error, setError] = useState("");
   const { user } = useSession();
-  const draftKey = "invita-draft-" + (user?.uid || "guest");
-  const [step, setStep] = useState(0),
+  useEffect(() => {
+    let active = true;
+    setOrder(null);
+    setError("");
+    getOrder(id || "")
+      .then((value) => {
+        if (value.ownerId !== user?.uid)
+          throw new Error("Solo puedes editar tus propias invitaciones.");
+        if (active) setOrder(value);
+      })
+      .catch((e) => {
+        if (active) setError(errorMessage(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, user?.uid]);
+  if (error)
+    return (
+      <div className="page-top">
+        <p className="error-box" role="alert">
+          {error}
+        </p>
+        <Link className="button secondary" to="/pedidos">
+          Volver a mis pedidos
+        </Link>
+      </div>
+    );
+  return order ? <InvitationForm key={order.id} order={order} /> : <Loading />;
+}
+
+export default function InvitationForm({ order }: { order?: Order }) {
+  const { user, profile } = useSession();
+  const draftId = user!.uid + (order ? ":order:" + order.id : "");
+  const [initial] = useState(() => loadDraft(draftId));
+  const [step, setStep] = useState(initial?.step || 0),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [help, setHelp] = useState(false),
@@ -51,23 +99,16 @@ export default function InvitationForm() {
       null,
     );
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const completed = useRef(false),
+    stepRef = useRef(step);
+  stepRef.current = step;
   const form = useForm<Invitation>({
     resolver: zodResolver(invitationSchema),
-    defaultValues: () => {
-      try {
-        const data = localStorage.getItem(draftKey);
-        return Promise.resolve(
-          data
-            ? { ...emptyInvitation, ...JSON.parse(data) }
-            : { ...emptyInvitation, customerName: user?.displayName || "" },
-        );
-      } catch {
-        return Promise.resolve({
-          ...emptyInvitation,
-          customerName: user?.displayName || "",
-        });
-      }
-    },
+    defaultValues: initial?.data ||
+      order?.details || {
+        ...emptyInvitation,
+        customerName: profile?.name || user?.displayName || "",
+      },
     mode: "onTouched",
   });
   const {
@@ -77,28 +118,38 @@ export default function InvitationForm() {
     trigger,
     setValue,
     handleSubmit,
-    formState: { errors, isLoading },
+    formState: { errors },
   } = form;
   const values = watch();
   const sponsors = useFieldArray({ control, name: "sponsors" });
   useEffect(() => {
-    if (isLoading || submitted) return;
-    const timer = setTimeout(() => {
-      try {
-        localStorage.setItem(draftKey, JSON.stringify(values));
-        setSaved(true);
-      } catch {
-        setSaved(false);
-      }
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [values, draftKey, isLoading, submitted]);
+    const persist = () => {
+      if (!completed.current)
+        setSaved(saveDraft(draftId, form.getValues(), stepRef.current));
+    };
+    const subscription = watch(persist);
+    window.addEventListener("pagehide", persist);
+    const hidden = () => {
+      if (document.visibilityState === "hidden") persist();
+    };
+    document.addEventListener("visibilitychange", hidden);
+    persist();
+    return () => {
+      subscription.unsubscribe();
+      window.removeEventListener("pagehide", persist);
+      document.removeEventListener("visibilitychange", hidden);
+      persist();
+    };
+  }, [draftId, form, watch]);
+  useEffect(() => {
+    if (!completed.current)
+      setSaved(saveDraft(draftId, form.getValues(), step));
+  }, [step, draftId, form]);
   async function next() {
     setError("");
     if (!(await trigger(stepFields[step], { shouldFocus: true }))) return;
     setBusy(true);
     try {
-      if (step === 0) await startGuest(values.customerName);
       setStep(step + 1);
       titleRef.current?.focus();
     } catch (e) {
@@ -117,10 +168,14 @@ export default function InvitationForm() {
     }
     setBusy(true);
     try {
-      const result = await createOrder(data);
+      let result;
+      if (order) {
+        await updateClientOrder(order.id, data);
+        result = { id: order.id, code: order.code };
+      } else result = await createOrder(data);
+      completed.current = true;
+      clearDraft(draftId);
       setSubmitted(result);
-      localStorage.removeItem(draftKey);
-      localStorage.removeItem("invita-draft-guest");
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -186,45 +241,36 @@ export default function InvitationForm() {
         <div className="success-icon">
           <CheckCheck size={42} />
         </div>
-        <span className="eyebrow">EL PRIMER PASO ESTÁ HECHO</span>
+        <span className="eyebrow">
+          {order ? "CAMBIOS GUARDADOS" : "EL PRIMER PASO ESTÁ HECHO"}
+        </span>
         <h1>
-          Tu gran día
-          <br />
-          <em>ya tiene un comienzo.</em>
+          {order ? (
+            <>
+              Tu invitación
+              <br />
+              <em>está actualizada.</em>
+            </>
+          ) : (
+            <>
+              Tu gran día
+              <br />
+              <em>ya tiene un comienzo.</em>
+            </>
+          )}
         </h1>
         <p>
-          Recibimos tu pedido. Revisaremos los detalles y confirmaremos la
-          cantidad y el precio.
+          {order
+            ? "Guardamos tus cambios y avisamos a todos los administradores para que los revisen."
+            : "Recibimos tu pedido. El equipo revisará los detalles y confirmará la cantidad y el precio."}
         </p>
         <div className="success-ticket">
           <span>Número de pedido</span>
           <strong>{submitted.code}</strong>
           <small>{values.quantity} invitaciones solicitadas</small>
         </div>
-        {user?.isAnonymous ? (
-          <>
-            <div className="info-note">
-              <LockKeyhole size={20} />
-              <p>
-                Crea tu cuenta para conservar este pedido y verlo desde otro
-                celular.
-              </p>
-            </div>
-            <Link
-              className="button primary"
-              to="/ingresar"
-              state={{ register: true }}
-            >
-              Crear mi cuenta
-            </Link>
-          </>
-        ) : (
-          <Link to="/pedidos" className="button primary">
-            Ver mi pedido
-          </Link>
-        )}
-        <Link className="text-link" to="/pedidos">
-          Ir a mis pedidos
+        <Link to="/pedidos" className="button primary">
+          Ver mi pedido
         </Link>
       </div>
     );
@@ -233,12 +279,23 @@ export default function InvitationForm() {
       <div className="page-top form-heading">
         <div>
           <span className="eyebrow">
-            <span className="tiny-line" /> HECHO PARA TU GRAN DÍA
+            <span className="tiny-line" />{" "}
+            {order ? `EDITANDO ${order.code}` : "HECHO PARA TU GRAN DÍA"}
           </span>
           <h1>
-            Un gran logro.
-            <br />
-            <em>Una gran invitación.</em>
+            {order ? (
+              <>
+                Cada detalle
+                <br />
+                <em>como tú lo quieres.</em>
+              </>
+            ) : (
+              <>
+                Un gran logro.
+                <br />
+                <em>Una gran invitación.</em>
+              </>
+            )}
           </h1>
           <p className="page-description">
             Tú pones la historia. Nosotros la convertimos en una invitación.
@@ -657,7 +714,7 @@ export default function InvitationForm() {
                   {step === 0
                     ? "* Los nombres de los padres son opcionales."
                     : step === 3
-                      ? "Tus datos se comparten solo con el equipo."
+                      ? "Al guardar, el equipo recibe tu información."
                       : "Tu borrador se guarda en este dispositivo."}
                 </span>
                 <div>
@@ -695,7 +752,7 @@ export default function InvitationForm() {
                       ) : (
                         <Check size={17} />
                       )}
-                      Enviar mi pedido
+                      {order ? "Guardar cambios y avisar" : "Enviar mi pedido"}
                     </button>
                   )}
                 </div>
@@ -706,8 +763,8 @@ export default function InvitationForm() {
             <Save size={13} />
             {saved
               ? "Borrador guardado en este dispositivo"
-              : "Comienza a escribir para guardar tu borrador"}
-            <span>Solo tú y el equipo pueden ver tus datos</span>
+              : "No pudimos guardar el borrador en este navegador"}
+            <span>Acceso mediante tu nombre y apellido</span>
           </p>
         </div>
         <aside className="preview-column">
