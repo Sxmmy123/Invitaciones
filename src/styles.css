@@ -3832,3 +3832,812 @@ select {
     flex: 0 0 auto;
   }
 }
+
+/* Direct client workspace and restrained, accessible entry. */
+:root {
+  --ink: #233648;
+  --muted: #586b7d;
+  --line: #cbd5df;
+  --wine: #244b66;
+  --wine-dark: #193a51;
+  --lavender: #edf3f7;
+  color: var(--ink);
+  background: #f3f6f8;
+}
+.brand-mark {
+  border: 2px solid #b7c7d3;
+  background: #fff;
+  color: var(--wine);
+}
+.brand-mark svg,
+.client-app svg,
+.minimal-auth svg {
+  stroke-width: 2.2;
+}
+.button {
+  min-height: 48px;
+  border-radius: 8px;
+  font-size: 0.875rem;
+}
+.button.primary {
+  background: #244b66;
+  border: 2px solid #244b66;
+  box-shadow: none;
+}
+.button.primary:hover {
+  background: #193a51;
+  border-color: #193a51;
+  box-shadow: none;
+  transform: none;
+}
+.button.secondary,
+.button.subtle {
+  border: 2px solid #c1ced9;
+  background: #fff;
+  color: #29465c;
+}
+.button.secondary:hover,
+.button.subtle:hover {
+  background: #edf3f7;
+  border-color: #809aad;
+}
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+  outline: 3px solid #167c80;
+  outline-offset: 3px;
+}
+input,
+textarea,
+select {
+  border: 1.8px solid #b9c7d3;
+  border-radius: 8px;
+  color: #233648;
+  min-height: 52px;
+  font-size: 1rem;
+}
+input::placeholder,
+textarea::placeholder {
+  color: #6d7c88;
+}
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: #176a77;
+  box-shadow: 0 0 0 3px #176a771c;
+}
+label {
+  color: #2a4053;
+  font-weight: 700;
+}
+input[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+  border-color: #b7463a;
+}
+.entry-page {
+  min-height: 100dvh;
+  background: #f3f6f8;
+  display: flex;
+  flex-direction: column;
+}
+.entry-header {
+  justify-content: center;
+  padding: 32px 24px 0;
+  width: 100%;
+}
+.entry-header .brand {
+  font-size: 1.7rem;
+}
+.entry-content {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  flex: 1;
+  padding: 32px 20px 70px;
+}
+.entry-content .auth-layout.minimal-auth {
+  display: block;
+  width: min(100%, 430px);
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+}
+.minimal-auth .auth-form {
+  padding: 32px;
+  background: white;
+  border: 1.8px solid #ccd6df;
+  border-radius: 14px;
+  box-shadow: 0 8px 28px #23364808;
+}
+.minimal-auth h1,
+.access-message h1 {
+  font-family: inherit;
+  font-size: 1.75rem;
+  font-weight: 800;
+  letter-spacing: -0.65px;
+  line-height: 1.3;
+}
+.minimal-auth .page-description {
+  margin: 8px 0 25px;
+  color: #586b7d;
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.minimal-auth .segmented {
+  margin-bottom: 25px;
+  padding: 4px;
+  background: #eef2f5;
+  border: 1.5px solid #cbd5df;
+  border-radius: 9px;
+}
+.minimal-auth .segmented button {
+  min-height: 42px;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: #53687a;
+  border-radius: 5px;
+}
+.minimal-auth .segmented button.active {
+  color: #244b66;
+  background: #fff;
+  box-shadow: 0 1px 4px #23364818;
+}
+.minimal-auth label {
+  font-size: 0.875rem;
+}
+.minimal-auth .stack {
+  gap: 22px;
+}
+.minimal-auth .button.full {
+  min-height: 50px;
+}
+.auth-options {
+  margin-top: 18px;
+  font-size: 0.8rem;
+  color: #586b7d;
+}
+.auth-options summary {
+  cursor: pointer;
+  padding: 8px 0;
+  width: fit-content;
+  font-weight: 650;
+}
+.auth-options p {
+  line-height: 1.7;
+  margin: 5px 0 12px;
+}
+.auth-options a,
+.auth-options button {
+  font-size: 0.8rem;
+  line-height: 1.6;
+  color: #244b66;
+}
+.auth-options details {
+  margin-top: 8px;
+}
+.access-message {
+  width: min(100%, 460px);
+  padding: 30px;
+  background: white;
+  border: 1.8px solid var(--line);
+  border-radius: 14px;
+}
+.access-message h1 {
+  margin: 15px 0 12px;
+}
+.access-message p {
+  font-size: 0.9rem;
+  line-height: 1.8;
+  margin-bottom: 24px;
+}
+.client-app {
+  min-height: 100dvh;
+  background: #f3f6f8;
+}
+.client-header {
+  min-height: 88px;
+  padding: 20px max(28px, calc((100vw - 1040px) / 2));
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  background: #fff;
+  border-bottom: 1.8px solid #d2dce4;
+}
+.client-header .brand {
+  font-size: 1.6rem;
+}
+.client-session {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-width: 0;
+}
+.client-session > span {
+  font-weight: 650;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.client-options {
+  position: relative;
+  flex-shrink: 0;
+}
+.client-options > summary {
+  display: grid;
+  place-items: center;
+  list-style: none;
+  cursor: pointer;
+  width: 44px;
+  height: 44px;
+  border: 1.5px solid #d1dbe4;
+  border-radius: 8px;
+  background: white;
+}
+.client-options > summary::-webkit-details-marker {
+  display: none;
+}
+.client-options > div {
+  position: absolute;
+  top: 52px;
+  right: 0;
+  z-index: 40;
+  min-width: 190px;
+  background: white;
+  border: 1.8px solid var(--line);
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 8px 24px #2336481a;
+}
+.client-options button,
+.client-options a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 13px 12px;
+  width: 100%;
+  border-radius: 6px;
+  text-align: left;
+  white-space: nowrap;
+  font-size: 0.85rem;
+}
+.client-options button:hover,
+.client-options a:hover {
+  background: #edf3f7;
+}
+.client-main {
+  width: min(100%, 1040px);
+  margin: 0 auto;
+  padding: 38px 28px 64px;
+}
+.client-app .page-top {
+  margin-top: 0;
+}
+.client-app .form-heading {
+  margin-bottom: 24px;
+  gap: 20px;
+  align-items: center;
+}
+.client-app h1,
+.admin-app h1 {
+  font-family: inherit;
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: -0.8px;
+  line-height: 1.25;
+}
+.client-app .form-heading .page-description {
+  color: #586b7d;
+  font-size: 0.9rem;
+  line-height: 1.7;
+  max-width: none;
+  margin-top: 9px;
+}
+.client-app .how-button {
+  position: static;
+  width: auto;
+  height: auto;
+  padding: 10px 14px !important;
+  gap: 8px;
+  background: #fff !important;
+  border: 2px solid #c1ced9 !important;
+  flex-shrink: 0;
+  align-self: center;
+  margin: 0;
+  font-size: 0.85rem !important;
+}
+.form-workspace {
+  display: block;
+  width: 100%;
+}
+.form-mode-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 5px;
+  border: 1.8px solid #c1cdd8;
+  border-radius: 9px;
+  background: #e9eff4;
+  margin: 0 0 24px;
+}
+.form-mode-switch button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: 5px;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: #52687a;
+}
+.form-mode-switch button.active,
+.form-mode-switch button[aria-pressed="true"] {
+  background: #fff;
+  color: #244b66;
+  box-shadow: 0 1px 4px #2336481a;
+}
+.invitation-form .form-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.client-app .card {
+  border: 1.8px solid #c5d1dc;
+  border-radius: 12px;
+  box-shadow: none;
+  background: #fff;
+}
+.client-app .form-section + .form-section {
+  margin-top: 24px;
+}
+.client-app .form-section-title {
+  padding: 22px 28px;
+  border-bottom: 1.8px solid #dce4ea;
+  background: #f8fafb;
+}
+.client-app .section-icon {
+  background: #e7eff5;
+  color: #244b66;
+  border-radius: 9px;
+  width: 42px;
+  height: 42px;
+}
+.client-app .form-section-title h2 {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: -0.2px;
+}
+.client-app .section-kicker {
+  color: #526f84;
+  font-size: 0.7rem;
+  letter-spacing: 0.5px;
+}
+.client-app .step-count {
+  display: none;
+}
+.form-order-code {
+  margin-top: 10px;
+  font-size: 0.8rem;
+  color: #526e83;
+}
+.client-app .form-body {
+  padding: 26px 28px;
+  min-height: 0;
+}
+.client-app .section-description {
+  color: #586b7d;
+  font-size: 0.85rem;
+  margin-bottom: 24px;
+}
+.client-app .form-grid {
+  gap: 24px 22px;
+}
+.client-app label {
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+.client-app label .optional {
+  color: #65788a;
+  font-size: 0.75rem;
+}
+.client-app .field-error {
+  color: #a0362b;
+  font-size: 0.8rem;
+}
+.client-app .form-divider span {
+  color: #4f6b80;
+  font-size: 0.73rem;
+  letter-spacing: 0.5px;
+}
+.client-app .form-divider:after {
+  background: #cbd7e0;
+  height: 1.5px;
+}
+.client-app .stepper {
+  margin-bottom: 24px;
+  min-height: 44px;
+  height: auto;
+}
+.client-app .step {
+  color: #61778b;
+  font-size: 0.8rem;
+}
+.client-app .step-number {
+  border-width: 2px;
+  border-color: #b2c3d1;
+  background: #fff;
+  width: 30px;
+  height: 30px;
+  font-size: 0.8rem;
+}
+.client-app .step.current {
+  color: #244b66;
+}
+.client-app .step.current .step-number {
+  background: #244b66;
+  border-color: #244b66;
+  color: #fff;
+  box-shadow: none;
+}
+.client-app .step.complete .step-number {
+  background: #e0edf1;
+  border-color: #81a7b3;
+  color: #244b66;
+}
+.client-app .step-connector {
+  height: 2px;
+  background: #b8c9d6;
+}
+.client-app .toggle-card {
+  border: 1.8px solid #bdcdd9;
+  background: #f8fafb;
+  padding: 20px;
+}
+.client-app .toggle-card small {
+  color: #586b7d;
+  font-size: 0.8rem;
+}
+.client-app .toggle-card strong {
+  font-size: 0.9rem;
+}
+.client-app .switch {
+  width: 48px;
+  min-width: 48px;
+  height: 28px;
+  min-height: 28px;
+  background: #899eaf;
+  border: 0;
+}
+.client-app .switch:after {
+  width: 20px;
+  height: 20px;
+  left: 4px;
+  top: 4px;
+}
+.client-app .switch:checked {
+  background: #244b66;
+}
+.client-app .switch:checked:after {
+  transform: translateX(20px);
+}
+.client-app .switch:focus-visible {
+  outline: 3px solid #167c80;
+  outline-offset: 4px;
+}
+.client-app .button.dashed {
+  border: 2px dashed #8aa1b3;
+  background: #f7fafc;
+  color: #244b66;
+}
+.client-app .remove-sponsor {
+  width: 44px;
+  min-height: 44px;
+  color: #8e413d;
+}
+.client-app .sponsor-row {
+  grid-template-columns: minmax(120px, 1fr) minmax(150px, 2fr) 44px;
+  gap: 14px;
+}
+.client-app .radio-card {
+  border: 2px solid #c3d0db;
+  background: white;
+}
+.client-app .radio-card.selected {
+  border-color: #244b66;
+  background: #edf4f8;
+  box-shadow: none;
+}
+.client-app .radio-card strong {
+  color: #244b66;
+  font-size: 1.7rem;
+  font-weight: 750;
+}
+.client-app .radio-card > span:not(.radio-circle) {
+  color: #536d80;
+  font-size: 0.8rem;
+}
+.client-app .radio-circle {
+  border: 2px solid #90a8bb;
+}
+.client-app .selected .radio-circle {
+  border: 4px solid #244b66;
+}
+.client-app .radio-card small {
+  background: #244b66;
+  font-size: 0.65rem;
+}
+.client-app .quantity-custom {
+  color: #405b70;
+  font-size: 0.875rem;
+}
+.client-app .quantity-custom > div {
+  border: 1.8px solid #b4c6d4;
+}
+.client-app .quantity-custom input {
+  width: 76px;
+  min-height: 44px;
+  font-size: 1rem;
+}
+.client-app .quantity-custom .icon-button {
+  width: 44px;
+  height: 44px;
+}
+.client-app .review-box {
+  background: #f3f7fa;
+  border: 1.8px solid #cbd8e2;
+}
+.client-app .review-box > div {
+  color: #355c76;
+  font-size: 0.875rem;
+}
+.client-app .review-box dl {
+  font-size: 0.875rem;
+}
+.client-app .review-box dt {
+  color: #526e83;
+}
+.client-app .form-actions {
+  border-top: 1.8px solid #d5dfe7;
+  padding: 22px 28px;
+  gap: 20px;
+}
+.client-app .form-actions > span {
+  color: #586b7d;
+  font-size: 0.8rem;
+}
+.client-app .draft-note {
+  color: #536d80;
+  font-size: 0.8rem;
+  margin-top: 16px;
+}
+.client-app .draft-note > span {
+  display: none;
+}
+.form-success {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  background: #edf7f2;
+  color: #225c45;
+  border: 1.8px solid #a9cfbb;
+  padding: 18px 20px;
+  border-radius: 10px;
+  margin: 0 0 22px;
+  line-height: 1.7;
+  font-size: 0.875rem;
+}
+.client-app .draft-conflict {
+  display: block;
+  background: #fffaf0;
+  border: 1.8px solid #d0b779;
+  color: #475b6a;
+  font-size: 0.875rem;
+  margin: 0 0 24px;
+  padding: 22px;
+}
+.draft-conflict strong {
+  color: #31495b;
+}
+.draft-conflict p {
+  margin-top: 8px;
+}
+.draft-conflict .actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  margin-top: 18px;
+}
+.client-app .draft-conflict .field-hint {
+  color: #5c6c77;
+  font-size: 0.8rem;
+}
+.client-app .form-success {
+  margin: 18px 0 0;
+}
+.form-success svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.client-app .error-box {
+  border: 1.8px solid #dbaca5;
+  background: #fff5f3;
+  color: #92382f;
+}
+.admin-session-name {
+  margin-left: auto;
+  font-size: 0.85rem;
+  color: #526b80;
+  font-weight: 650;
+}
+.side-nav a.active {
+  background: #eaf1f6;
+}
+.fill-guide {
+  padding-left: 24px;
+  display: grid;
+  gap: 20px;
+  color: #425e73;
+  font-size: 0.9rem;
+  line-height: 1.75;
+}
+.fill-guide strong {
+  color: #233648;
+}
+.fill-guide-note {
+  border-top: 1.5px solid #d1dce4;
+  margin-top: 22px;
+  padding-top: 18px;
+  color: #586b7d;
+  font-size: 0.85rem;
+  line-height: 1.8;
+}
+@media (max-width: 760px) {
+  .entry-header {
+    padding: 28px 20px 0;
+  }
+  .entry-content {
+    padding: 28px 20px 50px;
+  }
+  .minimal-auth .auth-form {
+    padding: 26px 22px;
+  }
+  .minimal-auth h1 {
+    font-size: 1.65rem;
+  }
+  .client-header {
+    min-height: 76px;
+    padding: 16px 20px;
+    gap: 14px;
+  }
+  .client-header .brand {
+    font-size: 1.4rem;
+    gap: 8px;
+  }
+  .client-header .brand-mark {
+    width: 35px;
+    height: 35px;
+    border-radius: 10px;
+  }
+  .client-header .brand-studio {
+    font-size: 0.42rem;
+    letter-spacing: 2.7px;
+  }
+  .client-session {
+    gap: 10px;
+  }
+  .client-session > span {
+    max-width: 140px;
+    font-size: 0.75rem;
+  }
+  .client-main {
+    padding: 26px 18px 48px;
+  }
+  .client-app h1 {
+    font-size: 1.6rem;
+  }
+  .client-app .form-heading {
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .client-app .form-heading > div {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  .client-app .form-heading .page-description {
+    font-size: 0.875rem;
+  }
+  .client-app .how-button {
+    min-height: 42px;
+    padding: 8px 13px;
+  }
+  .form-mode-switch {
+    width: 100%;
+    display: flex;
+    margin-bottom: 22px;
+  }
+  .form-mode-switch button {
+    flex: 1;
+    padding: 9px 8px;
+    font-size: 0.8rem;
+  }
+  .client-app .form-section-title {
+    padding: 18px;
+    gap: 12px;
+  }
+  .client-app .form-section-title h2 {
+    font-size: 1rem;
+  }
+  .client-app .form-body {
+    padding: 22px 18px;
+  }
+  .client-app .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 23px;
+  }
+  .client-app .span-2 {
+    grid-column: auto;
+  }
+  .client-app .section-description {
+    font-size: 0.8rem;
+  }
+  .client-app .form-actions {
+    padding: 20px 18px;
+    flex-wrap: wrap;
+  }
+  .client-app .form-actions > div {
+    width: 100%;
+  }
+  .client-app .form-actions .button {
+    min-height: 48px;
+    font-size: 0.875rem;
+  }
+  .client-app .sponsor-row {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  .client-app .sponsor-row > label:first-child {
+    grid-column: 1 / -1;
+  }
+  .client-app .remove-sponsor {
+    margin-top: 30px;
+  }
+  .client-app .step-label {
+    font-size: 0.67rem;
+  }
+  .client-app .step {
+    gap: 4px;
+  }
+  .client-app .step-number {
+    width: 26px;
+    height: 26px;
+    font-size: 0.75rem;
+  }
+  .client-app .stepper {
+    gap: 5px;
+  }
+  .client-app .quantity-options {
+    gap: 8px;
+  }
+  .client-app .radio-card {
+    padding: 22px 7px 18px;
+  }
+  .client-app .radio-card strong {
+    font-size: 1.45rem;
+  }
+  .client-app .radio-card > span:not(.radio-circle) {
+    font-size: 0.7rem;
+  }
+  .client-app .quantity-custom {
+    align-items: center;
+    gap: 10px;
+  }
+  .client-app .review-box dl {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .client-app .review-box dd {
+    margin-bottom: 10px;
+  }
+  .admin-session-name {
+    max-width: 150px;
+    overflow-wrap: anywhere;
+    font-size: 0.75rem;
+  }
+}

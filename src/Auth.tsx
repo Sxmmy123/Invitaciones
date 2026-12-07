@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Eye, EyeOff, LockKeyhole, ShieldCheck, UserRound } from "lucide-react";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Eye, EyeOff } from "lucide-react";
 import { useSession, useToast } from "./context";
 import {
   errorMessage,
@@ -10,7 +10,8 @@ import {
   registerClient,
   resetPassword,
 } from "./services";
-import { InvitationPaper, Loading } from "./ui";
+import { invitationSchema } from "./model";
+import { Loading } from "./ui";
 import { sendEmailVerification } from "firebase/auth";
 
 type AuthMode = "login" | "register" | "reset";
@@ -45,25 +46,30 @@ export function AuthPage({
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
+    const form = new FormData(e.currentTarget);
     setError("");
     setBusy(true);
     setAuthBusy(true);
-    const form = new FormData(e.currentTarget);
     try {
       if (!adminLogin) {
         const name = String(form.get("name") || "")
           .trim()
           .replace(/\s+/g, " ");
         if (name.split(" ").length < 2)
-          throw new Error(
-            "Escribe tu nombre y apellido, por ejemplo Samuel Valencia.",
+          throw new Error("Escribe tu nombre y apellido.");
+        if (mode === "register") {
+          const phone = invitationSchema.shape.phone.safeParse(
+            String(form.get("phone") || ""),
           );
-        if (mode === "register") await registerClient(name);
-        else await loginClient(name);
+          if (!phone.success)
+            throw new Error(
+              phone.error.issues[0]?.message || "Escribe un celular válido.",
+            );
+          await registerClient(name, phone.data);
+        } else await loginClient(name);
         toast(
-          mode === "register"
-            ? "Tu usuario está listo. Ya puedes completar tu invitación."
-            : "Bienvenido de nuevo. Puedes continuar tu invitación.",
+          mode === "register" ? "Registro completado." : "Sesión iniciada.",
         );
         navigate("/nuevo", { replace: true });
       } else {
@@ -81,7 +87,7 @@ export function AuthPage({
             throw new Error("Escribe tu nombre y apellido.");
           await register(name, email, password);
           toast(
-            "Cuenta creada. Revisa tu correo; un administrador debe habilitar tu acceso al equipo.",
+            "Cuenta creada. Un administrador debe habilitar tu acceso al equipo.",
           );
           navigate("/admin/sin-acceso", { replace: true });
         } else {
@@ -98,38 +104,23 @@ export function AuthPage({
   }
 
   if (loading) return <Loading />;
-  if (!entry && !adminLogin && user && (profile || admin)) return <Account />;
+  if (!entry && !adminLogin && user && (profile || admin))
+    return <Navigate to="/nuevo" replace />;
 
   return (
-    <div className="auth-layout">
+    <div className="auth-layout minimal-auth">
       <div className="auth-form">
-        <span className="eyebrow">
-          {adminLogin ? "ESPACIO DE ADMINISTRACIÓN" : "BIENVENIDO A TU ESPACIO"}
-        </span>
-        <span className="auth-symbol">
-          {adminLogin ? <ShieldCheck size={29} /> : <UserRound size={29} />}
-        </span>
-        <h1>
-          {mode === "reset"
-            ? "Recupera tu acceso."
-            : mode === "register"
-              ? adminLogin
-                ? "Forma parte del equipo."
-                : "Tu invitación empieza aquí."
-              : adminLogin
-                ? "Todo bajo control."
-                : "Qué bueno verte."}
-        </h1>
+        <h1>{adminLogin ? "Administración" : "Tu invitación"}</h1>
         <p className="page-description">
           {adminLogin
             ? mode === "register"
-              ? "Crea tu cuenta con correo. Un administrador deberá habilitar tu acceso al panel."
+              ? "Crea tu cuenta. El equipo habilitará tu acceso."
               : mode === "reset"
-                ? "Te enviaremos un enlace para crear una nueva contraseña."
-                : "Ingresa para revisar los pedidos y acompañar cada celebración."
+                ? "Recupera el acceso con tu correo."
+                : "Ingresa con tu cuenta del equipo."
             : mode === "register"
-              ? "Crea tu usuario con tu nombre y apellido. Después podrás completar todos los datos de tu invitación."
-              : "Ingresa con el mismo nombre y apellido que registraste para continuar tu invitación."}
+              ? "Regístrate para empezar."
+              : "Ingresa para completar tus datos."}
         </p>
         {!adminLogin && (
           <div className="segmented" aria-label="Acceso de clientes">
@@ -153,10 +144,10 @@ export function AuthPage({
             </button>
           </div>
         )}
-        <form key={mode} onSubmit={submit} className="stack">
+        <form key={mode} onSubmit={submit} className="stack" aria-busy={busy}>
           {(!adminLogin || mode === "register") && (
             <label>
-              Nombre y apellido
+              Nombre completo
               <input
                 name="name"
                 required
@@ -166,9 +157,23 @@ export function AuthPage({
                 placeholder="Samuel Valencia"
                 defaultValue={profile?.name || user?.displayName || ""}
                 disabled={busy}
-                aria-describedby={
-                  !adminLogin ? "client-access-note" : undefined
-                }
+              />
+            </label>
+          )}
+          {!adminLogin && mode === "register" && (
+            <label>
+              Celular
+              <input
+                name="phone"
+                type="tel"
+                inputMode="tel"
+                required
+                minLength={7}
+                maxLength={24}
+                autoComplete="tel"
+                placeholder="70012345"
+                defaultValue={profile?.phone || ""}
+                disabled={busy}
               />
             </label>
           )}
@@ -210,6 +215,7 @@ export function AuthPage({
                       type="button"
                       className="icon-button"
                       onClick={() => setVisible(!visible)}
+                      disabled={busy}
                       aria-label={
                         visible ? "Ocultar contraseña" : "Mostrar contraseña"
                       }
@@ -221,30 +227,18 @@ export function AuthPage({
               )}
             </>
           )}
-          {!adminLogin && (
-            <p className="secure-caption" id="client-access-note">
-              Tu nombre y apellido son tu único acceso desde cualquier celular.
-              Quien conozca ese nombre podrá ingresar a tus datos.
-              {mode === "register" &&
-                " Si ya está registrado, usa otro apellido."}
-            </p>
-          )}
           {error && (
             <p role="alert" className="error-box">
               {error}
             </p>
           )}
           <button disabled={busy} className="button primary full" type="submit">
-            {busy ? <span className="spinner" /> : null}
+            {busy && <span className="spinner" />}
             {mode === "reset"
               ? "Enviar enlace"
               : mode === "register"
-                ? adminLogin
-                  ? "Registrar mi cuenta de equipo"
-                  : "Crear mi usuario"
-                : adminLogin
-                  ? "Ingresar como administrador"
-                  : "Ingresar"}
+                ? "Continuar"
+                : "Ingresar"}
           </button>
           {adminLogin && mode !== "register" && (
             <button
@@ -256,49 +250,44 @@ export function AuthPage({
               {mode === "reset" ? "Volver al ingreso" : "Olvidé mi contraseña"}
             </button>
           )}
-          {adminLogin && mode !== "reset" && (
-            <button
-              type="button"
-              className="text-button"
-              disabled={busy}
-              onClick={() =>
-                changeMode(mode === "register" ? "login" : "register")
-              }
-            >
-              {mode === "register"
-                ? "Ya tengo una cuenta del equipo"
-                : "Registrar cuenta para el equipo"}
-            </button>
-          )}
         </form>
-        {adminLogin && (
-          <p className="secure-caption">
-            <LockKeyhole size={13} />
-            Acceso reservado al equipo autorizado.
-          </p>
-        )}
-        <Link
-          className="text-link"
-          to={adminLogin ? "/ingresar" : "/admin/ingresar"}
-        >
-          {adminLogin
-            ? "Volver al acceso de clientes"
-            : "Acceso de administración"}
-        </Link>
-      </div>
-      <div className="auth-visual">
-        <div className="auth-orbit" />
-        <InvitationPaper data={{}} />
-        <p>
-          Para esos días
-          <br />
-          <em>que se quedan contigo.</em>
-        </p>
+        <details className="auth-options">
+          <summary>Más opciones</summary>
+          {adminLogin ? (
+            <>
+              <Link className="text-link" to="/ingresar">
+                Acceso de clientes
+              </Link>
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy}
+                onClick={() =>
+                  changeMode(mode === "register" ? "login" : "register")
+                }
+              >
+                {mode === "register"
+                  ? "Ingresar al equipo"
+                  : "Registrar cuenta para el equipo"}
+              </button>
+            </>
+          ) : (
+            <>
+              <p>
+                Tu nombre completo es tu único acceso desde cualquier celular.
+                Quien lo conozca podrá consultar y editar tus datos. Si ya está
+                registrado por otra persona, añade tu segundo apellido.
+              </p>
+              <Link className="text-link" to="/admin/ingresar">
+                Administración
+              </Link>
+            </>
+          )}
+        </details>
       </div>
     </div>
   );
 }
-
 export function Account() {
   const { user, profile, admin } = useSession(),
     toast = useToast();

@@ -1,10 +1,14 @@
 import { emptyInvitation, type Invitation } from "./model";
 
 export type DraftStep = 0 | 1 | 2 | 3;
+export type DraftMode = "full" | "steps";
 export interface InvitationDraft {
   data: Invitation;
   step: DraftStep;
+  mode: DraftMode;
+  baseRevision: number | null;
 }
+export type DraftView = Pick<InvitationDraft, "step" | "mode">;
 export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const textFields = [
@@ -88,12 +92,24 @@ export function loadDraft(
       return {
         data: normalizeData(saved.data),
         step: normalizeStep(saved.step),
+        mode: saved.mode === "steps" ? "steps" : "full",
+        baseRevision:
+          typeof saved.baseRevision === "number" &&
+          Number.isInteger(saved.baseRevision) &&
+          saved.baseRevision >= 0
+            ? saved.baseRevision
+            : null,
       };
     }
     // Before authentication was required, the same per-UID key held Invitation directly.
     if (!Object.keys(emptyInvitation).some((field) => field in saved))
       return null;
-    return { data: normalizeData(saved), step: 0 };
+    return {
+      data: normalizeData(saved),
+      step: 0,
+      mode: "full",
+      baseRevision: null,
+    };
   } catch {
     return null;
   }
@@ -104,6 +120,8 @@ export function saveDraft(
   data: Invitation,
   step: number,
   storage: DraftStorage | undefined = browserStorage(),
+  mode: DraftMode = "full",
+  baseRevision: number | null = null,
 ): boolean {
   const key = draftKey(uid);
   if (!key || !storage) return false;
@@ -111,7 +129,51 @@ export function saveDraft(
     // Write synchronously on every change so closing the page cannot cancel a timer.
     storage.setItem(
       key,
-      JSON.stringify({ version: 1, data, step: normalizeStep(step) }),
+      JSON.stringify({
+        version: 1,
+        data,
+        step: normalizeStep(step),
+        mode,
+        baseRevision,
+      }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// View preferences never contain invitation data and cannot shadow a newer order.
+export function loadDraftView(
+  uid: string,
+  storage: DraftStorage | undefined = browserStorage(),
+): DraftView | null {
+  if (!uid.trim() || !storage) return null;
+  try {
+    const raw = storage.getItem(`invita-draft-view-${uid}`);
+    if (!raw) return null;
+    const saved: unknown = JSON.parse(raw);
+    if (!isRecord(saved)) return null;
+    return {
+      step: normalizeStep(saved.step),
+      mode: saved.mode === "steps" ? "steps" : "full",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveDraftView(
+  uid: string,
+  step: number,
+  mode: DraftMode,
+  storage: DraftStorage | undefined = browserStorage(),
+): boolean {
+  if (!uid.trim() || !storage) return false;
+  try {
+    storage.setItem(
+      `invita-draft-view-${uid}`,
+      JSON.stringify({ step: normalizeStep(step), mode }),
     );
     return true;
   } catch {

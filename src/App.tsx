@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Link,
   NavLink,
@@ -9,111 +9,69 @@ import {
   useNavigate,
 } from "react-router-dom";
 import {
-  CircleHelp,
-  ClipboardList,
-  GraduationCap,
   LayoutDashboard,
   LogOut,
   Menu,
-  Plus,
+  MoreHorizontal,
   QrCode,
   ShieldCheck,
-  Sparkles,
-  UserRound,
   Users,
   WifiOff,
   X,
 } from "lucide-react";
 import { useSession, useToast } from "./context";
 import { errorMessage, logout } from "./services";
-import { Brand, Loading, Onboarding, PwaNotice } from "./ui";
+import { Brand, Loading, PwaNotice } from "./ui";
 import { AuthPage } from "./Auth";
-import InvitationForm, { EditInvitation } from "./InvitationForm";
+import { EditInvitation } from "./InvitationForm";
+import ClientInvitation from "./ClientInvitation";
 import ClientEditNotifications from "./ClientEditNotifications";
 import { Orders } from "./Orders";
 import { NoAccess, QrPage, UserManagement } from "./Admin";
 
 export default function App() {
   const {
-      user,
-      admin,
-      profile,
-      loading,
-      roleLoading,
-      profileLoading,
-      authBusy,
-    } = useSession(),
-    location = useLocation(),
+    user,
+    admin,
+    profile,
+    loading,
+    roleLoading,
+    profileLoading,
+    authBusy,
+  } = useSession();
+  const location = useLocation(),
     navigate = useNavigate(),
     toast = useToast();
-  const adminArea = location.pathname.startsWith("/admin");
   const [menu, setMenu] = useState(false),
-    [help, setHelp] = useState(false),
     [offline, setOffline] = useState(!navigator.onLine);
+  const adminArea = location.pathname.startsWith("/admin");
   useEffect(() => {
-    const online = () => setOffline(!navigator.onLine);
-    window.addEventListener("online", online);
-    window.addEventListener("offline", online);
+    const update = () => setOffline(!navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
     return () => {
-      window.removeEventListener("online", online);
-      window.removeEventListener("offline", online);
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
     };
   }, []);
   useEffect(() => {
     setMenu(false);
     window.scrollTo({ top: 0 });
   }, [location.pathname]);
-  const links =
-    adminArea && admin
-      ? [
-          { to: "/admin", label: "Pedidos", icon: LayoutDashboard, end: true },
-          { to: "/admin/usuarios", label: "Usuarios y equipo", icon: Users },
-          { to: "/admin/qr", label: "Mi código QR", icon: QrCode },
-        ]
-      : [
-          { to: "/nuevo", label: "Nueva invitación", icon: Plus },
-          { to: "/pedidos", label: "Mis pedidos", icon: ClipboardList },
-          {
-            to: "/ingresar",
-            label: "Mi cuenta",
-            icon: UserRound,
-          },
-        ];
-  const title =
-    location.pathname === "/nuevo"
-      ? "Nueva invitación"
-      : /^\/pedidos\/[^/]+\/editar$/.test(location.pathname)
-        ? "Editar invitación"
-        : location.pathname === "/pedidos"
-          ? "Mis pedidos"
-          : location.pathname === "/admin/usuarios"
-            ? "Usuarios y equipo"
-            : location.pathname === "/admin/qr"
-              ? "Código QR"
-              : adminArea
-                ? "Administración"
-                : "Mi cuenta";
   async function signOut() {
     try {
       await logout();
       navigate("/ingresar");
-      toast("Cerraste tu sesión.");
     } catch (e) {
       toast(errorMessage(e));
     }
   }
-  const entry = (content: React.ReactNode) => (
+  const entry = (children: ReactNode) => (
     <div className="entry-page">
       <header className="entry-header">
-        <Link to="/ingresar" aria-label="Invita Studio, inicio">
-          <Brand />
-        </Link>
-        <span>UN DETALLE. UN GRAN RECUERDO.</span>
+        <Brand />
       </header>
-      <main className="entry-content">{content}</main>
-      <footer className="entry-footer">
-        Invita Studio · Cada celebración empieza contigo.
-      </footer>
+      <main className="entry-content">{children}</main>
       <PwaNotice />
     </div>
   );
@@ -126,22 +84,16 @@ export default function App() {
     location.pathname !== "/admin/ingresar"
   )
     return entry(
-      <div className="narrow page-top">
-        <ShieldCheck size={34} />
-        <h1>Acceso deshabilitado.</h1>
-        <p className="page-description">
-          El equipo cerró el acceso de {profile.name}. Tus pedidos siguen
-          registrados. Contacta al administrador si necesitas hacer otra
-          modificación.
+      <div className="access-message">
+        <ShieldCheck size={32} />
+        <h1>Acceso cerrado</h1>
+        <p>
+          El equipo cerró el acceso de {profile.name}. Contacta al administrador
+          si necesitas modificar tu invitación.
         </p>
         <button className="button secondary" onClick={signOut}>
           Volver al ingreso
         </button>
-        <p>
-          <Link className="text-link" to="/admin/ingresar">
-            Administración
-          </Link>
-        </p>
       </div>,
     );
   if (
@@ -165,73 +117,94 @@ export default function App() {
         />
       </Routes>,
     );
+  const offlineNotice = offline && (
+    <div className="offline-banner" role="status">
+      <WifiOff size={18} />
+      Sin conexión. Puedes editar el borrador; conéctate para enviarlo.
+    </div>
+  );
+  if (!adminArea)
+    return (
+      <div className="client-app">
+        <header className="client-header">
+          <Brand />
+          <div className="client-session">
+            <span>{profile?.name || user.displayName}</span>
+            <details className="client-options">
+              <summary aria-label="Abrir opciones">
+                <MoreHorizontal size={24} />
+              </summary>
+              <div>
+                {admin && <Link to="/admin">Administración</Link>}
+                <button onClick={signOut}>
+                  <LogOut size={17} />
+                  Cerrar sesión
+                </button>
+              </div>
+            </details>
+          </div>
+        </header>
+        {offlineNotice}
+        <main className="client-main">
+          <Routes>
+            <Route
+              path="/"
+              element={<Navigate to={admin ? "/admin" : "/nuevo"} replace />}
+            />
+            <Route
+              path="/nuevo"
+              element={<ClientInvitation key={user.uid} />}
+            />
+            <Route path="/pedidos/:id/editar" element={<EditInvitation />} />
+            <Route path="*" element={<Navigate to="/nuevo" replace />} />
+          </Routes>
+        </main>
+        <PwaNotice />
+        <ClientEditNotifications />
+      </div>
+    );
+  if (!admin) return entry(<NoAccess />);
+  const links = [
+    { to: "/admin", label: "Pedidos", icon: LayoutDashboard, end: true },
+    { to: "/admin/usuarios", label: "Usuarios y equipo", icon: Users },
+    { to: "/admin/qr", label: "Código QR", icon: QrCode },
+  ];
+  const title =
+    location.pathname === "/admin/usuarios"
+      ? "Usuarios y equipo"
+      : location.pathname === "/admin/qr"
+        ? "Código QR"
+        : "Pedidos";
   const sidebar = (
     <>
-      <Link
-        to={adminArea && admin ? "/admin" : "/nuevo"}
-        className="brand-link"
-      >
+      <div className="brand-link">
         <Brand />
-      </Link>
-      <div className="sidebar-label">
-        {adminArea && admin ? "ADMINISTRACIÓN" : "TU ESPACIO CREATIVO"}
       </div>
+      <div className="sidebar-label">ADMINISTRACIÓN</div>
       <nav className="side-nav">
         {links.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
-            end={end}
             to={to}
+            end={end}
             className={({ isActive }) => (isActive ? "active" : "")}
           >
-            <Icon size={19} strokeWidth={1.7} />
+            <Icon size={20} strokeWidth={2} />
             {label}
           </NavLink>
         ))}
       </nav>
-      <div className="sidebar-story">
-        <div className="sidebar-art">
-          <GraduationCap size={40} strokeWidth={1.1} />
-          <span>✦</span>
-          <i>✧</i>
-        </div>
-        <p>
-          Los grandes momentos
-          <br />
-          empiezan con <em>un detalle.</em>
-        </p>
-        <span>HAGÁMOSLO ESPECIAL</span>
-      </div>
       <div className="sidebar-bottom">
-        <button onClick={() => setHelp(true)}>
-          <CircleHelp size={18} />
-          ¿Cómo funciona?
+        <Link to="/nuevo">Vista de cliente</Link>
+        <button onClick={signOut}>
+          <LogOut size={18} />
+          Cerrar sesión
         </button>
-        {admin ? (
-          <Link to={adminArea ? "/nuevo" : "/admin"}>
-            <ShieldCheck size={18} />
-            {adminArea ? "Vista de cliente" : "Panel de administración"}
-          </Link>
-        ) : (
-          <Link to="/admin/ingresar">
-            <ShieldCheck size={18} />
-            Acceso de administración
-          </Link>
-        )}
-        {user && (
-          <button onClick={signOut}>
-            <LogOut size={18} />
-            Cerrar sesión
-          </button>
-        )}
-        <div className="sidebar-footnote">
-          HECHO CON CUIDADO, PARA CELEBRAR.
-        </div>
       </div>
     </>
   );
   return (
-    <div className={"app " + (adminArea ? "admin-app" : "")}>
+    <div className="app admin-app">
       <aside className="sidebar">{sidebar}</aside>
       {menu && (
         <div className="mobile-menu">
@@ -243,10 +216,10 @@ export default function App() {
           <aside className="sidebar mobile-open">
             <button
               className="icon-button mobile-close"
-              aria-label="Cerrar menú"
               onClick={() => setMenu(false)}
+              aria-label="Cerrar menú"
             >
-              <X size={20} />
+              <X size={22} />
             </button>
             {sidebar}
           </aside>
@@ -255,119 +228,37 @@ export default function App() {
       <div className="main-shell">
         <header className="topbar">
           <button
-            aria-label="Abrir menú"
             className="icon-button menu-button"
+            aria-label="Abrir menú"
             onClick={() => setMenu(true)}
           >
-            <Menu size={22} />
+            <Menu size={24} />
           </button>
           <div className="breadcrumb">
-            <span>{adminArea ? "Invita Studio" : "Tu espacio"}</span>
+            <span>Administración</span>
             <span>/</span>
             <strong>{title}</strong>
           </div>
-          <div className="topbar-right">
-            <span className="topbar-caption">
-              <Sparkles size={15} />
-              Cada detalle cuenta
-            </span>
-            <Link
-              className="user-chip"
-              to={adminArea && admin ? "/admin/usuarios" : "/ingresar"}
-              aria-label="Mi cuenta"
-            >
-              <span className="avatar">
-                {(user?.displayName || user?.email || "T")
-                  .charAt(0)
-                  .toUpperCase()}
-              </span>
-              <span>
-                {profile?.name ||
-                  user?.displayName ||
-                  (admin ? "Admin" : "Tu espacio")}
-                <small>
-                  {adminArea && admin
-                    ? "Administrador"
-                    : user
-                      ? "Cliente"
-                      : "Bienvenido"}
-                </small>
-              </span>
-            </Link>
-          </div>
+          <span className="admin-session-name">
+            {profile?.name || user.displayName || "Administrador"}
+          </span>
         </header>
-        {offline && (
-          <div className="offline-banner" role="status">
-            <WifiOff size={16} />
-            Estás sin conexión. Puedes seguir editando el borrador; necesitarás
-            internet para enviarlo.
-          </div>
-        )}
+        {offlineNotice}
         <main className="main-content">
-          {loading ? (
-            <Loading />
-          ) : (
-            <Routes>
-              <Route
-                path="/"
-                element={<Navigate to={admin ? "/admin" : "/nuevo"} replace />}
-              />
-              <Route
-                path="/nuevo"
-                element={<InvitationForm key={user?.uid} />}
-              />
-              <Route path="/pedidos/:id/editar" element={<EditInvitation />} />
-              <Route path="/pedidos" element={<Orders />} />
-              <Route path="/ingresar" element={<AuthPage />} />
-              <Route path="/admin/ingresar" element={<AuthPage adminLogin />} />
-              <Route path="/admin/sin-acceso" element={<NoAccess />} />
-              <Route path="/admin" element={<Orders adminView />} />
-              <Route path="/admin/usuarios" element={<UserManagement />} />
-              <Route path="/admin/qr" element={<QrPage />} />
-              <Route
-                path="*"
-                element={
-                  <div className="empty">
-                    <h1>Esta página no está aquí.</h1>
-                    <Link to="/nuevo" className="button primary">
-                      Volver al formulario
-                    </Link>
-                  </div>
-                }
-              />
-            </Routes>
-          )}
+          <Routes>
+            <Route path="/admin" element={<Orders adminView />} />
+            <Route path="/admin/usuarios" element={<UserManagement />} />
+            <Route path="/admin/qr" element={<QrPage />} />
+            <Route
+              path="/admin/sin-acceso"
+              element={<Navigate to="/admin" replace />}
+            />
+            <Route path="*" element={<Navigate to="/admin" replace />} />
+          </Routes>
         </main>
-        <footer className="page-footer">
-          <Brand />
-          <p>Un detalle hoy. Un recuerdo para siempre.</p>
-          <span>© {new Date().getFullYear()} Invita Studio</span>
-        </footer>
       </div>
-      <nav className="tab-bar" aria-label="Navegación principal">
-        {links.map(({ to, label, icon: Icon, end }) => (
-          <NavLink
-            key={to}
-            end={end}
-            to={to}
-            className={({ isActive }) => (isActive ? "active" : "")}
-          >
-            <Icon size={21} />
-            <span>
-              {label === "Ingresar"
-                ? "Mi cuenta"
-                : label === "Nueva invitación"
-                  ? "Crear"
-                  : label === "Usuarios y equipo"
-                    ? "Usuarios"
-                    : label}
-            </span>
-          </NavLink>
-        ))}
-      </nav>
       <PwaNotice />
       <ClientEditNotifications />
-      <Onboarding open={help} onOpenChange={setHelp} />
     </div>
   );
 }

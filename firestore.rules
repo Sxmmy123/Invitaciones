@@ -11,17 +11,23 @@ service cloud.firestore {
     function reservedClientEmail(email) {
       return email is string && email.matches('.*@acceso[.]invita[.]invalid');
     }
+    function validPhone(phone) {
+      return phone is string && phone.size() >= 7 && phone.size() <= 24
+        && phone.matches('([+()\\s-]*[0-9]){7,15}[+()\\s-]*');
+    }
     function validProfile(profile) {
       let kind = profile.get('kind', 'team');
-      return profile.keys().hasOnly(['name','email','kind','enabled','createdAt'])
+      return profile.keys().hasOnly(['name','email','phone','kind','enabled','createdAt'])
         && validFullName(profile.name)
         && profile.email is string && profile.email.size() > 0
         && profile.email == request.auth.token.get('email', '')
         && profile.createdAt == request.time
         && (
           (kind == 'client' && profile.get('enabled', false) == true
+            && validPhone(profile.phone)
             && profile.email.matches('cliente[.][a-f0-9]{64}@acceso[.]invita[.]invalid'))
-          || (kind == 'team' && profile.get('enabled', true) == true && !reservedClientEmail(profile.email))
+          || (kind == 'team' && profile.get('enabled', true) == true && !reservedClientEmail(profile.email)
+            && (!('phone' in profile) || validPhone(profile.phone)))
         );
     }
     function activeProfile() {
@@ -36,7 +42,7 @@ service cloud.firestore {
     function validDetails(d) {
       return d.keys().hasOnly(['customerName','phone','graduate','father','mother','school','eventDate','eventTime','venue','address','reception','receptionVenue','receptionAddress','sponsors','city','year','quantity','notes'])
         && stringMax(d.customerName,100) && d.customerName.size() >= 3
-        && stringMax(d.phone,24) && d.phone.size() >= 7
+        && validPhone(d.phone)
         && stringMax(d.graduate,160) && d.graduate.size() >= 3
         && stringMax(d.father,160) && stringMax(d.mother,160)
         && stringMax(d.school,160) && d.school.size() >= 2
@@ -62,7 +68,10 @@ service cloud.firestore {
       allow list: if admin();
       allow create: if signedIn() && request.auth.uid == uid
         && validProfile(request.resource.data);
-      allow update: if (signedIn() && request.auth.uid == uid && request.resource.data == resource.data)
+      allow update: if (signedIn() && request.auth.uid == uid
+          && (request.resource.data == resource.data
+            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone'])
+              && validPhone(request.resource.data.phone))))
         || (admin() && resource.data.get('kind', 'team') == 'client'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['enabled'])
           && request.resource.data.enabled is bool);
@@ -94,6 +103,8 @@ service cloud.firestore {
     }
     match /orders/{id} {
       allow read: if signedIn() && (admin() || (resource.data.ownerId == request.auth.uid && activeProfile()));
+      allow get: if activeProfile() && id == 'cliente-' + request.auth.uid
+        && !exists(/databases/$(database)/documents/orders/$(id));
       allow create: if signedIn()
         && (activeProfile() || admin())
         && request.resource.data.keys().hasOnly(['ownerId','code','customerName','phone','details','requestedQuantity','confirmedQuantity','unitPriceCents','depositCents','status','adminNotes','createdAt','updatedAt'])

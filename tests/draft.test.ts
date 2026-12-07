@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   clearDraft,
   loadDraft,
+  loadDraftView,
   saveDraft,
+  saveDraftView,
   type DraftStorage,
 } from "../src/draft";
 import { emptyInvitation } from "../src/model";
@@ -34,7 +36,12 @@ describe("Borrador privado de la invitación", () => {
     expect(saveDraft("samuel", data, 2, storage)).toBe(true);
     expect(entries.has("invita-draft-samuel")).toBe(true);
     const reopenedStorage = memoryStorage(entries);
-    expect(loadDraft("samuel", reopenedStorage)).toEqual({ data, step: 2 });
+    expect(loadDraft("samuel", reopenedStorage)).toEqual({
+      data,
+      step: 2,
+      mode: "full",
+      baseRevision: null,
+    });
   });
 
   it("conserva el cambio más reciente sin temporizadores", () => {
@@ -79,6 +86,8 @@ describe("Borrador privado de la invitación", () => {
     const draft = loadDraft("cliente", storage);
     expect(draft?.data.father).toBe("Padre de la graduada");
     expect(draft?.step).toBe(0);
+    expect(draft?.mode).toBe("full");
+    expect(draft?.baseRevision).toBeNull();
     saveDraft("cliente", draft!.data, 1, storage);
     expect(JSON.parse(storage.getItem("invita-draft-cliente")!).version).toBe(
       1,
@@ -109,6 +118,8 @@ describe("Borrador privado de la invitación", () => {
     );
     expect(loadDraft("cliente", storage)).toEqual({
       step: 3,
+      mode: "full",
+      baseRevision: null,
       data: {
         ...emptyInvitation,
         graduate: "Ana",
@@ -120,6 +131,66 @@ describe("Borrador privado de la invitación", () => {
     });
     saveDraft("cliente", emptyInvitation, -4, storage);
     expect(loadDraft("cliente", storage)?.step).toBe(0);
+  });
+
+  it("recupera la vista elegida por usuario y pedido sin perder el paso", () => {
+    const storage = memoryStorage();
+    const data = { ...emptyInvitation, graduate: "Ana Valencia" };
+    saveDraft("cliente:order:uno", data, 2, storage, "steps");
+    saveDraft("cliente:order:dos", data, 0, storage, "full");
+    expect(loadDraft("cliente:order:uno", storage)).toEqual({
+      data,
+      step: 2,
+      mode: "steps",
+      baseRevision: null,
+    });
+    expect(loadDraft("cliente:order:dos", storage)?.mode).toBe("full");
+    storage.setItem(
+      "invita-draft-cliente",
+      JSON.stringify({ version: 1, data, step: 1 }),
+    );
+    expect(loadDraft("cliente", storage)).toEqual({
+      data,
+      step: 1,
+      mode: "full",
+      baseRevision: null,
+    });
+  });
+
+  it("conserva la revisión base y trata los borradores anteriores como revisión desconocida", () => {
+    const storage = memoryStorage();
+    saveDraft("cliente:order:uno", emptyInvitation, 2, storage, "steps", 4);
+    expect(loadDraft("cliente:order:uno", storage)?.baseRevision).toBe(4);
+    saveDraft("cliente:order:uno", emptyInvitation, 2, storage, "steps", 0);
+    expect(loadDraft("cliente:order:uno", storage)?.baseRevision).toBe(0);
+    for (const revision of [undefined, null, -1, 1.5, "4"]) {
+      storage.setItem(
+        "invita-draft-cliente",
+        JSON.stringify({
+          version: 1,
+          data: emptyInvitation,
+          baseRevision: revision,
+        }),
+      );
+      expect(loadDraft("cliente", storage)?.baseRevision).toBeNull();
+    }
+  });
+
+  it("guarda solo preferencias al cambiar la vista sin crear una copia vieja de los datos", () => {
+    const storage = memoryStorage();
+    expect(saveDraftView("cliente:order:uno", 2, "steps", storage)).toBe(true);
+    expect(loadDraft("cliente:order:uno", storage)).toBeNull();
+    expect(loadDraftView("cliente:order:uno", storage)).toEqual({
+      step: 2,
+      mode: "steps",
+    });
+    expect(loadDraftView("cliente:order:dos", storage)).toBeNull();
+    saveDraft("cliente:order:uno", emptyInvitation, 2, storage, "steps", 3);
+    clearDraft("cliente:order:uno", storage);
+    expect(loadDraftView("cliente:order:uno", storage)).toEqual({
+      step: 2,
+      mode: "steps",
+    });
   });
 
   it("ignora JSON roto, valores sin formulario y versiones desconocidas", () => {

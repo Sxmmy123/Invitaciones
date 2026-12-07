@@ -1,15 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "motion/react";
-import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  GraduationCap,
-  Mail,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { Download, GraduationCap, Mail, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Invitation } from "./model";
 import { useRegisterSW } from "virtual:pwa-register/react";
@@ -136,23 +127,6 @@ export function InvitationPaper({
     </div>
   );
 }
-const slides = [
-  {
-    icon: GraduationCap,
-    title: "Un momento que merece celebrarse.",
-    text: "Cuéntanos los detalles de tu graduación. Aquí empieza tu invitación.",
-  },
-  {
-    icon: Sparkles,
-    title: "Cada detalle, a tu manera.",
-    text: "Completa el acto, la recepción y los padrinos. Elige cuántas invitaciones necesitas.",
-  },
-  {
-    icon: Check,
-    title: "Nosotros nos encargamos.",
-    text: "Revisaremos tu pedido y confirmaremos cantidad y precio. Con tu cuenta podrás ver el avance.",
-  },
-];
 export function Onboarding({
   open,
   onOpenChange,
@@ -160,60 +134,54 @@ export function Onboarding({
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }) {
-  const [page, setPage] = useState(0),
-    slide = slides[page],
-    Icon = slide.icon;
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Así de sencillo">
-      <motion.div
-        className="onboard"
-        drag="x"
-        dragConstraints={{ left: 0, right: 0 }}
-        onDragEnd={(_, info) => {
-          if (info.offset.x < -45) setPage(Math.min(2, page + 1));
-          if (info.offset.x > 45) setPage(Math.max(0, page - 1));
-        }}
-      >
-        <div className="onboard-art">
-          <Icon size={62} strokeWidth={1} />
-          <span>✦</span>
-        </div>
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={page}
-            initial={{ opacity: 0, x: 15 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -15 }}
-          >
-            <h3>{slide.title}</h3>
-            <p>{slide.text}</p>
-          </motion.div>
-        </AnimatePresence>
-        <div className="carousel-dots">
-          {slides.map((_, i) => (
-            <button
-              key={i}
-              aria-label={"Paso " + (i + 1)}
-              className={i === page ? "active" : ""}
-              onClick={() => setPage(i)}
-            />
-          ))}
-        </div>
-      </motion.div>
-      <div className="actions">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Cómo llenar la invitación"
+    >
+      <div className="stack">
+        <ol className="fill-guide">
+          <li>
+            <strong>Nombre del graduado o graduada</strong>
+            <p>
+              Escribe sus nombres y apellidos como deben imprimirse. Ejemplo:
+              María José Pérez Álvarez. Revisa las tildes.
+            </p>
+          </li>
+          <li>
+            <strong>Acto de graduación</strong>
+            <p>
+              Completa la unidad educativa, fecha, hora, lugar y dirección.
+              Ejemplo: Teatro Municipal, Av. Central 123, a las 18:00.
+            </p>
+          </li>
+          <li>
+            <strong>Datos opcionales</strong>
+            <p>
+              Los padres son opcionales. Si hay recepción, indica lugar y
+              dirección. Añade solo los padrinos necesarios, hasta 7, con su
+              tipo y nombre completo.
+            </p>
+          </li>
+          <li>
+            <strong>Cantidad y revisión</strong>
+            <p>
+              Indica la cantidad y las notas. Revisa todo y pulsa Enviar
+              invitación. Si estás editando, pulsa Guardar cambios y avisar.
+            </p>
+          </li>
+        </ol>
+        <p className="fill-guide-note">
+          Tu borrador se guarda automáticamente en este navegador. Si cierras la
+          página, vuelve e ingresa con el mismo nombre completo para continuar.
+        </p>
         <button
-          className="button secondary"
-          disabled={page === 0}
-          onClick={() => setPage(page - 1)}
+          type="button"
+          className="button primary full"
+          onClick={() => onOpenChange(false)}
         >
-          <ChevronLeft size={17} />
-          Anterior
-        </button>
-        <button
-          className="button primary"
-          onClick={() => (page === 2 ? onOpenChange(false) : setPage(page + 1))}
-        >
-          {page === 2 ? "Empezar mi invitación" : "Siguiente"}
+          Entendido
         </button>
       </div>
     </Sheet>

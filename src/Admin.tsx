@@ -120,7 +120,7 @@ export function UserManagement() {
     setCandidate(found);
   }
   const filtered = users.filter((u) =>
-    (u.name + " " + (u.kind === "client" ? "" : u.email || ""))
+    (u.name + " " + (isTeamAccount(u) ? u.email || "" : u.phone || ""))
       .toLowerCase()
       .includes(search.toLowerCase()),
   );
@@ -166,7 +166,7 @@ export function UserManagement() {
           <Search size={17} />
           <input
             aria-label="Buscar usuario"
-            placeholder="Nombre o correo"
+            placeholder="Nombre, celular o correo"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -196,7 +196,19 @@ export function UserManagement() {
                 <div>
                   <strong>{u.name}</strong>
                   <span>
-                    {client ? "Acceso con nombre y apellido" : u.email}
+                    {isTeamAccount(u) ? (
+                      u.email
+                    ) : u.phone?.trim() ? (
+                      <a
+                        className="text-link"
+                        href={"tel:" + u.phone.replace(/[^+\d]/g, "")}
+                        aria-label={"Llamar a " + u.name + ": " + u.phone}
+                      >
+                        {u.phone}
+                      </a>
+                    ) : (
+                      "Celular pendiente"
+                    )}
                   </span>
                 </div>
                 <span className={"badge " + (role ? "admin-badge" : "")}>

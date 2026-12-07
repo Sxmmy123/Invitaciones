@@ -10,10 +10,10 @@ import {
   updateProfile,
 } from "firebase/auth";
 import {
-  addDoc,
   collection,
   doc,
   getDoc,
+  getDocsFromServer,
   runTransaction,
   onSnapshot,
   query,
@@ -33,24 +33,35 @@ import {
 } from "./model";
 import { clientCredentials } from "./username";
 
-export async function registerClient(name: string) {
+export async function registerClient(name: string, phoneInput: string) {
   const credentials = await clientCredentials(name);
+  const phone = invitationSchema.shape.phone.parse(phoneInput);
   await authReady;
   try {
     const current = auth.currentUser;
-    const result = current?.isAnonymous
-      ? await linkWithCredential(
-          current,
-          EmailAuthProvider.credential(credentials.email, credentials.password),
-        )
-      : await createUserWithEmailAndPassword(
-          auth,
-          credentials.email,
-          credentials.password,
-        );
+    // Resume signup if Authentication succeeded before the profile was saved.
+    const incomplete =
+      current?.email === credentials.email &&
+      !(await getDoc(doc(db, "users", current.uid))).exists();
+    const result = incomplete
+      ? { user: current! }
+      : current?.isAnonymous
+        ? await linkWithCredential(
+            current,
+            EmailAuthProvider.credential(
+              credentials.email,
+              credentials.password,
+            ),
+          )
+        : await createUserWithEmailAndPassword(
+            auth,
+            credentials.email,
+            credentials.password,
+          );
     await updateProfile(result.user, { displayName: credentials.name });
     await setDoc(doc(db, "users", result.user.uid), {
       name: credentials.name,
+      phone,
       email: credentials.email,
       kind: "client",
       enabled: true,
@@ -94,16 +105,10 @@ export async function loginClient(name: string) {
   }
   const ref = doc(db, "users", result.user.uid);
   const profile = await getDoc(ref);
-  // Recover an interrupted initial registration without overwriting existing identities.
   if (!profile.exists()) {
-    await updateProfile(result.user, { displayName: credentials.name });
-    await setDoc(ref, {
-      name: credentials.name,
-      email: credentials.email,
-      kind: "client",
-      enabled: true,
-      createdAt: serverTimestamp(),
-    });
+    throw new Error(
+      "Tu registro quedó incompleto. Elige Registrarse y añade tu celular para continuar.",
+    );
   } else if (profile.data().enabled === false) {
     throw new Error(
       "El administrador deshabilitó este acceso. Contacta al equipo si necesitas otra modificación.",
@@ -154,37 +159,68 @@ export async function createOrder(values: Invitation) {
   const user = auth.currentUser;
   if (!user) throw new Error("Ingresa con tu nombre antes de enviar.");
   const code = "INV-" + crypto.randomUUID().slice(0, 8).toUpperCase();
-  const result = await addDoc(collection(db, "orders"), {
-    ownerId: user.uid,
-    code,
-    customerName: details.customerName,
-    phone: details.phone,
-    details,
-    requestedQuantity: details.quantity,
-    confirmedQuantity: null,
-    unitPriceCents: 0,
-    depositCents: 0,
-    status: "received",
-    adminNotes: "",
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+  const result = doc(db, "orders", "cliente-" + user.uid);
+  await runTransaction(db, async (transaction) => {
+    if ((await transaction.get(result)).exists())
+      throw Object.assign(
+        new Error(
+          "Tu invitación ya se envió desde otro dispositivo. Vuelve a cargar la página para revisar los datos guardados.",
+        ),
+        { code: "invita/already-submitted" },
+      );
+    transaction.set(result, {
+      ownerId: user.uid,
+      code,
+      customerName: details.customerName,
+      phone: details.phone,
+      details,
+      requestedQuantity: details.quantity,
+      confirmedQuantity: null,
+      unitPriceCents: 0,
+      depositCents: 0,
+      status: "received",
+      adminNotes: "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    transaction.update(doc(db, "users", user.uid), { phone: details.phone });
   });
-  return { id: result.id, code };
+  return { id: result.id, code, revision: 0 };
 }
 export async function getOrder(id: string) {
   const snap = await getDoc(doc(db, "orders", id));
   if (!snap.exists()) throw new Error("No encontramos esta invitación.");
   return { ...snap.data(), id: snap.id } as Order;
 }
-export async function updateClientOrder(id: string, values: Invitation) {
+export async function getClientOrders(uid: string) {
+  const snap = await getDocsFromServer(
+    query(collection(db, "orders"), where("ownerId", "==", uid)),
+  );
+  return snap.docs
+    .map((d) => ({ ...d.data(), id: d.id }) as Order)
+    .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+}
+export async function updateClientOrder(
+  id: string,
+  values: Invitation,
+  expectedRevision?: number,
+) {
   if (!navigator.onLine)
     throw new Error("Necesitas conexión para guardar los cambios.");
   const details = invitationSchema.parse(values);
   const ref = doc(db, "orders", id);
-  await runTransaction(db, async (transaction) => {
+  return runTransaction(db, async (transaction) => {
     const snap = await transaction.get(ref);
     if (!snap.exists() || snap.data().ownerId !== auth.currentUser?.uid)
       throw new Error("No puedes modificar esta invitación.");
+    const revision = snap.data().clientRevision || 0;
+    if (expectedRevision !== undefined && revision !== expectedRevision)
+      throw Object.assign(
+        new Error(
+          "La invitación cambió en otro dispositivo. Tu borrador está guardado; vuelve a cargar para revisar las dos versiones.",
+        ),
+        { code: "invita/conflict" },
+      );
     transaction.update(ref, {
       details,
       customerName: details.customerName,
@@ -192,8 +228,12 @@ export async function updateClientOrder(id: string, values: Invitation) {
       requestedQuantity: details.quantity,
       updatedAt: serverTimestamp(),
       clientEditedAt: serverTimestamp(),
-      clientRevision: (snap.data().clientRevision || 0) + 1,
+      clientRevision: revision + 1,
     });
+    transaction.update(doc(db, "users", auth.currentUser!.uid), {
+      phone: details.phone,
+    });
+    return revision + 1;
   });
 }
 export function watchOrders(

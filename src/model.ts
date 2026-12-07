@@ -7,7 +7,11 @@ export const invitationSchema = z
     customerName: text(100).min(3, "Escribe tu nombre y apellido."),
     phone: text(24)
       .min(7, "Escribe un celular válido.")
-      .regex(/^[+\d\s()-]+$/, "Usa solo números y el prefijo de país."),
+      .regex(/^[+\d\s()-]+$/, "Usa solo números y el prefijo de país.")
+      .refine((value) => {
+        const count = (value.match(/\d/g) || []).length;
+        return count >= 7 && count <= 15;
+      }, "El celular debe tener entre 7 y 15 números."),
     graduate: text().min(3, "Escribe el nombre de la persona graduada."),
     father: text(),
     mother: text(),
@@ -101,6 +105,7 @@ export interface Profile {
   uid: string;
   name: string;
   email: string;
+  phone?: string;
   kind?: "client" | "team";
   enabled?: boolean;
   createdAt?: unknown;

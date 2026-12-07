@@ -21,6 +21,17 @@ const valid = {
 describe("Formulario y cuentas del pedido", () => {
   it("acepta una invitación sin recepción ni padrinos", () =>
     expect(invitationSchema.safeParse(valid).success).toBe(true));
+  it("exige números reales en el celular y acepta prefijo y separadores", () => {
+    expect(invitationSchema.shape.phone.safeParse("-------").success).toBe(
+      false,
+    );
+    expect(
+      invitationSchema.shape.phone.safeParse("1234567890123456").success,
+    ).toBe(false);
+    expect(
+      invitationSchema.shape.phone.safeParse("+591 (700) 12-345").success,
+    ).toBe(true);
+  });
   it("exige dirección cuando hay recepción", () =>
     expect(
       invitationSchema.safeParse({

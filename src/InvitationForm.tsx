@@ -1,22 +1,22 @@
-import { useEffect, useRef, useState } from "react";
-import { useFieldArray, useForm, type FieldPath } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  CalendarDays,
+  useFieldArray,
+  useForm,
+  type FieldErrors,
+  type FieldPath,
+} from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import {
   Check,
-  CheckCheck,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
-  FileCheck2,
+  ClipboardList,
   Flower2,
   GraduationCap,
-  LockKeyhole,
   Minus,
   Plus,
   Save,
-  Sparkles,
   Trash2,
   Users,
 } from "lucide-react";
@@ -34,14 +34,21 @@ import {
   getOrder,
   updateClientOrder,
 } from "./services";
-import { clearDraft, loadDraft, saveDraft } from "./draft";
-import { InvitationPaper, Loading, Onboarding } from "./ui";
+import {
+  clearDraft,
+  loadDraft,
+  loadDraftView,
+  saveDraft,
+  saveDraftView,
+  type DraftMode,
+} from "./draft";
+import { Loading, Onboarding } from "./ui";
 
 const steps = [
   { name: "Datos personales", short: "Personal", icon: Users },
   { name: "Acto de graduación", short: "Acto", icon: GraduationCap },
-  { name: "Detalles especiales", short: "Detalles", icon: Flower2 },
-  { name: "Revisar pedido", short: "Revisar", icon: FileCheck2 },
+  { name: "Recepción y padrinos", short: "Detalles", icon: Flower2 },
+  { name: "Cantidad e indicaciones", short: "Cantidad", icon: ClipboardList },
 ];
 const stepFields: FieldPath<Invitation>[][] = [
   ["customerName", "phone", "graduate", "father", "mother"],
@@ -49,6 +56,25 @@ const stepFields: FieldPath<Invitation>[][] = [
   ["reception", "receptionVenue", "receptionAddress", "sponsors"],
   ["quantity", "notes"],
 ];
+
+function copyInvitation(data: Invitation): Invitation {
+  return {
+    ...data,
+    sponsors: data.sponsors.map((sponsor) => ({ ...sponsor })),
+  };
+}
+function sameInvitation(left: Invitation, right: Invitation) {
+  return (Object.keys(emptyInvitation) as (keyof Invitation)[]).every((key) =>
+    key === "sponsors"
+      ? left.sponsors.length === right.sponsors.length &&
+        left.sponsors.every(
+          (sponsor, index) =>
+            sponsor.type === right.sponsors[index].type &&
+            sponsor.name === right.sponsors[index].name,
+        )
+      : Object.is(left[key], right[key]),
+  );
+}
 
 export function EditInvitation() {
   const { id } = useParams();
@@ -62,7 +88,7 @@ export function EditInvitation() {
     getOrder(id || "")
       .then((value) => {
         if (value.ownerId !== user?.uid)
-          throw new Error("Solo puedes editar tus propias invitaciones.");
+          throw new Error("Solo puedes editar tu propia invitación.");
         if (active) setOrder(value);
       })
       .catch((e) => {
@@ -78,8 +104,8 @@ export function EditInvitation() {
         <p className="error-box" role="alert">
           {error}
         </p>
-        <Link className="button secondary" to="/pedidos">
-          Volver a mis pedidos
+        <Link className="button secondary" to="/nuevo">
+          Volver al formulario
         </Link>
       </div>
     );
@@ -88,27 +114,69 @@ export function EditInvitation() {
 
 export default function InvitationForm({ order }: { order?: Order }) {
   const { user, profile } = useSession();
-  const draftId = user!.uid + (order ? ":order:" + order.id : "");
-  const [initial] = useState(() => loadDraft(draftId));
-  const [step, setStep] = useState(initial?.step || 0),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState(""),
-    [help, setHelp] = useState(false),
-    [saved, setSaved] = useState(false),
-    [submitted, setSubmitted] = useState<{ code: string; id: string } | null>(
-      null,
-    );
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  const completed = useRef(false),
-    stepRef = useRef(step);
-  stepRef.current = step;
-  const form = useForm<Invitation>({
-    resolver: zodResolver(invitationSchema),
-    defaultValues: initial?.data ||
+  const uid = user!.uid;
+  const [savedId, setSavedId] = useState(order?.id || null);
+  const draftId = uid + (savedId ? ":order:" + savedId : "");
+  const [initial] = useState(() => {
+    const baseline = copyInvitation(
       order?.details || {
         ...emptyInvitation,
         customerName: profile?.name || user?.displayName || "",
+        phone: profile?.phone || "",
       },
+    );
+    const exactDraft = loadDraft(draftId);
+    const draft = exactDraft || (order ? loadDraft(uid) : null);
+    const source = draft ? (exactDraft ? draftId : uid) : null;
+    const dirty = !!draft && !sameInvitation(draft.data, baseline);
+    const view =
+      loadDraftView(draftId) ||
+      (source && source !== draftId ? loadDraftView(source) : null) ||
+      draft;
+    return {
+      baseline,
+      draft,
+      source,
+      dirty,
+      view,
+      data: dirty && draft ? draft.data : baseline,
+      conflict:
+        !!order && dirty && draft?.baseRevision !== (order.clientRevision || 0),
+    };
+  });
+  const [step, setStep] = useState(initial.view?.step || 0),
+    [mode, setMode] = useState<DraftMode>(initial.view?.mode || "full"),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    [draftConflict, setDraftConflict] = useState(initial.conflict),
+    [serverConflict, setServerConflict] = useState(false),
+    [help, setHelp] = useState(false),
+    [saved, setSaved] = useState<boolean | null>(initial.dirty ? true : null),
+    [submitted, setSubmitted] = useState<{
+      code: string;
+      edited: boolean;
+    } | null>(null);
+  const [code, setCode] = useState(order?.code || "");
+  const formElement = useRef<HTMLFormElement>(null),
+    successStatus = useRef<HTMLDivElement>(null),
+    headings = useRef<Array<HTMLHeadingElement | null>>([]),
+    baseline = useRef(copyInvitation(initial.baseline)),
+    previousValues = useRef(copyInvitation(initial.data)),
+    dirty = useRef(initial.dirty),
+    sourceDraft = useRef(initial.source),
+    conflict = useRef(initial.conflict),
+    suppressChanges = useRef(false),
+    baseRevision = useRef<number | null>(
+      order ? order.clientRevision || 0 : null,
+    ),
+    submitting = useRef(false),
+    stepRef = useRef(step),
+    modeRef = useRef(mode);
+  stepRef.current = step;
+  modeRef.current = mode;
+  const form = useForm<Invitation>({
+    resolver: zodResolver(invitationSchema),
+    defaultValues: initial.data,
     mode: "onTouched",
   });
   const {
@@ -122,688 +190,803 @@ export default function InvitationForm({ order }: { order?: Order }) {
   } = form;
   const values = watch();
   const sponsors = useFieldArray({ control, name: "sponsors" });
+
   useEffect(() => {
-    const persist = () => {
-      if (!completed.current)
-        setSaved(saveDraft(draftId, form.getValues(), stepRef.current));
+    if (!submitted) return;
+    const frame = requestAnimationFrame(() => {
+      successStatus.current?.focus({ preventScroll: true });
+      successStatus.current?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [submitted]);
+
+  function persistCurrent() {
+    saveDraftView(draftId, stepRef.current, modeRef.current);
+    if (dirty.current && !conflict.current)
+      setSaved(
+        saveDraft(
+          draftId,
+          form.getValues(),
+          stepRef.current,
+          undefined,
+          modeRef.current,
+          baseRevision.current,
+        ),
+      );
+  }
+  function clearPendingDrafts() {
+    clearDraft(draftId);
+    if (sourceDraft.current && sourceDraft.current !== draftId)
+      clearDraft(sourceDraft.current);
+    sourceDraft.current = null;
+  }
+  useEffect(() => {
+    const observeChange = () => {
+      const current = form.getValues();
+      if (
+        suppressChanges.current ||
+        conflict.current ||
+        sameInvitation(current, previousValues.current)
+      )
+        return;
+      previousValues.current = copyInvitation(current);
+      dirty.current = !sameInvitation(current, baseline.current);
+      setSubmitted(null);
+      if (dirty.current) persistCurrent();
+      else {
+        clearPendingDrafts();
+        setSaved(null);
+      }
     };
-    const subscription = watch(persist);
-    window.addEventListener("pagehide", persist);
+    const subscription = watch(observeChange);
+    const pageHide = () => persistCurrent();
     const hidden = () => {
-      if (document.visibilityState === "hidden") persist();
+      if (document.visibilityState === "hidden") persistCurrent();
     };
+    window.addEventListener("pagehide", pageHide);
     document.addEventListener("visibilitychange", hidden);
-    persist();
+    // Matching data is already in Firestore. Do not keep a local baseline that
+    // could mask another device's later edits.
+    if (initial.draft && !initial.dirty && initial.source)
+      clearDraft(initial.source);
     return () => {
       subscription.unsubscribe();
-      window.removeEventListener("pagehide", persist);
+      window.removeEventListener("pagehide", pageHide);
       document.removeEventListener("visibilitychange", hidden);
-      persist();
+      persistCurrent();
     };
   }, [draftId, form, watch]);
   useEffect(() => {
-    if (!completed.current)
-      setSaved(saveDraft(draftId, form.getValues(), step));
-  }, [step, draftId, form]);
-  async function next() {
+    persistCurrent();
+  }, [step, mode, draftId, form]);
+
+  function goToStep(nextStep: number) {
+    stepRef.current = nextStep;
+    setStep(nextStep);
+    persistCurrent();
+    requestAnimationFrame(() => {
+      headings.current[nextStep]?.focus();
+      headings.current[nextStep]?.scrollIntoView({ block: "start" });
+    });
+  }
+  function chooseMode(nextMode: DraftMode) {
+    modeRef.current = nextMode;
+    setMode(nextMode);
+    persistCurrent();
+  }
+  function useSavedData() {
+    if (!order) return;
+    suppressChanges.current = true;
+    baseline.current = copyInvitation(order.details);
+    previousValues.current = copyInvitation(order.details);
+    dirty.current = false;
+    baseRevision.current = order.clientRevision || 0;
+    form.reset(order.details);
+    clearPendingDrafts();
+    suppressChanges.current = false;
+    conflict.current = false;
+    setDraftConflict(false);
+    setSaved(null);
     setError("");
-    if (!(await trigger(stepFields[step], { shouldFocus: true }))) return;
-    setBusy(true);
-    try {
-      setStep(step + 1);
-      titleRef.current?.focus();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
+  }
+  function recoverDraft() {
+    baseRevision.current = order?.clientRevision || 0;
+    conflict.current = false;
+    setDraftConflict(false);
+    previousValues.current = copyInvitation(form.getValues());
+    dirty.current = !sameInvitation(form.getValues(), baseline.current);
+    const stored = saveDraft(
+      draftId,
+      form.getValues(),
+      stepRef.current,
+      undefined,
+      modeRef.current,
+      baseRevision.current,
+    );
+    setSaved(stored);
+    if (stored && sourceDraft.current && sourceDraft.current !== draftId) {
+      clearDraft(sourceDraft.current);
+      sourceDraft.current = draftId;
     }
   }
+  async function next() {
+    setError("");
+    if (await trigger(stepFields[step], { shouldFocus: true }))
+      goToStep(Math.min(3, step + 1));
+  }
   async function submit(data: Invitation) {
+    if (submitting.current || conflict.current || serverConflict) return;
+    if (savedId && !dirty.current) return;
     setError("");
     if (!navigator.onLine) {
       setError(
-        "Necesitas conexión para enviar. Tu borrador sigue guardado en este dispositivo.",
+        "Necesitas conexión para enviar. Puedes continuar editando el borrador en este dispositivo.",
       );
       return;
     }
+    submitting.current = true;
     setBusy(true);
     try {
-      let result;
-      if (order) {
-        await updateClientOrder(order.id, data);
-        result = { id: order.id, code: order.code };
+      const editing = !!savedId;
+      let result: { id: string; code: string; revision: number };
+      if (savedId) {
+        const revision = await updateClientOrder(
+          savedId,
+          data,
+          baseRevision.current ?? 0,
+        );
+        result = { id: savedId, code, revision };
       } else result = await createOrder(data);
-      completed.current = true;
-      clearDraft(draftId);
-      setSubmitted(result);
+      baseRevision.current = result.revision;
+      baseline.current = copyInvitation(form.getValues());
+      previousValues.current = copyInvitation(form.getValues());
+      dirty.current = false;
+      clearPendingDrafts();
+      const nextDraftId = uid + ":order:" + result.id;
+      saveDraftView(nextDraftId, stepRef.current, modeRef.current);
+      setSavedId(result.id);
+      setCode(result.code);
+      setSaved(null);
+      setSubmitted({ code: result.code, edited: editing });
     } catch (e) {
       setError(errorMessage(e));
+      if (
+        ["invita/conflict", "invita/already-submitted"].includes(
+          (e as { code?: string }).code || "",
+        )
+      )
+        setServerConflict(true);
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
-  function invalid() {
-    const fields = Object.keys(form.formState.errors);
-    const first = stepFields.findIndex((group) =>
-      group.some((field) => fields.includes(field.split(".")[0])),
+  function invalid(validationErrors: FieldErrors<Invitation>) {
+    const firstStep = stepFields.findIndex((group) =>
+      group.some((name) => name in validationErrors),
     );
-    if (first >= 0) setStep(first);
+    let firstName =
+      firstStep >= 0
+        ? stepFields[firstStep].find((name) => name in validationErrors)
+        : undefined;
+    if (firstName === "sponsors") {
+      const row = values.sponsors.findIndex(
+        (_, index) => validationErrors.sponsors?.[index],
+      );
+      if (row >= 0)
+        firstName = `sponsors.${row}.${validationErrors.sponsors?.[row]?.type ? "type" : "name"}`;
+    }
+    if (mode === "steps" && firstStep >= 0) setStep(firstStep);
     setError("Revisa los campos señalados antes de enviar.");
+    if (firstName)
+      requestAnimationFrame(() => {
+        form.setFocus(firstName);
+        formElement.current
+          ?.querySelector<HTMLElement>(`[name="${firstName}"]`)
+          ?.scrollIntoView({ block: "center" });
+      });
   }
-  function Field({
-    name,
-    label,
-    placeholder,
-    type = "text",
-    optional = false,
-    className = "",
-  }: {
-    name: FieldPath<Invitation>;
-    label: string;
-    placeholder?: string;
-    type?: string;
-    optional?: boolean;
-    className?: string;
-  }) {
-    // Field is rendered through a stable helper below to preserve input focus.
-    return (
-      <label className={className}>
-        {label}
-        {optional && <span className="optional">Opcional</span>}
-        <input
-          type={type}
-          placeholder={placeholder}
-          {...register(name, { valueAsNumber: type === "number" })}
-          aria-invalid={!!errors[name as keyof Invitation]}
-        />
-        {errors[name as keyof Invitation] && (
-          <span className="field-error">
-            {String(
-              errors[name as keyof Invitation]?.message || "Revisa este campo.",
-            )}
-          </span>
-        )}
-      </label>
-    );
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    if (draftConflict || serverConflict) {
+      event.preventDefault();
+      return;
+    }
+    if (mode === "steps" && step < 3) {
+      event.preventDefault();
+      void next();
+    } else void handleSubmit(submit, invalid)(event);
   }
-  // Invoke the helper as a render function so React does not remount fields on each keystroke.
   const field = (
-    name: FieldPath<Invitation>,
+    name: keyof Omit<Invitation, "sponsors" | "reception">,
     label: string,
     placeholder?: string,
     type = "text",
     optional = false,
     className = "",
-  ) => Field({ name, label, placeholder, type, optional, className });
-  if (submitted)
+  ) => {
+    const message = errors[name]?.message;
+    const id = "invita-" + name;
     return (
-      <div className="success-page">
-        <div className="success-icon">
-          <CheckCheck size={42} />
-        </div>
-        <span className="eyebrow">
-          {order ? "CAMBIOS GUARDADOS" : "EL PRIMER PASO ESTÁ HECHO"}
-        </span>
-        <h1>
-          {order ? (
-            <>
-              Tu invitación
-              <br />
-              <em>está actualizada.</em>
-            </>
-          ) : (
-            <>
-              Tu gran día
-              <br />
-              <em>ya tiene un comienzo.</em>
-            </>
-          )}
-        </h1>
-        <p>
-          {order
-            ? "Guardamos tus cambios y avisamos a todos los administradores para que los revisen."
-            : "Recibimos tu pedido. El equipo revisará los detalles y confirmará la cantidad y el precio."}
-        </p>
-        <div className="success-ticket">
-          <span>Número de pedido</span>
-          <strong>{submitted.code}</strong>
-          <small>{values.quantity} invitaciones solicitadas</small>
-        </div>
-        <Link to="/pedidos" className="button primary">
-          Ver mi pedido
-        </Link>
-      </div>
+      <label className={className} htmlFor={id}>
+        <span id={id + "-label"}>{label}</span>
+        {optional && <span className="optional">Opcional</span>}
+        <input
+          id={id}
+          type={type}
+          placeholder={placeholder}
+          required={!optional}
+          autoComplete={
+            name === "customerName"
+              ? "name"
+              : name === "phone"
+                ? "tel"
+                : undefined
+          }
+          inputMode={
+            type === "number" ? "numeric" : type === "tel" ? "tel" : undefined
+          }
+          min={name === "year" ? 2020 : undefined}
+          max={name === "year" ? 2100 : undefined}
+          {...register(name, { valueAsNumber: type === "number" })}
+          aria-invalid={!!message}
+          aria-labelledby={id + "-label"}
+          aria-describedby={message ? id + "-error" : undefined}
+        />
+        {message && (
+          <span id={id + "-error"} className="field-error">
+            {message}
+          </span>
+        )}
+      </label>
     );
+  };
+
+  function sectionBody(index: number) {
+    if (index === 0)
+      return (
+        <>
+          <div className="form-grid">
+            {field(
+              "customerName",
+              "Nombre y apellido del solicitante",
+              "Persona que realiza el pedido",
+            )}
+            {field("phone", "Celular de contacto", "Ej. 70012345", "tel")}
+            {field(
+              "graduate",
+              "Nombre del graduado o graduada",
+              "Tal como aparecerá en la invitación",
+              "text",
+              false,
+              "span-2",
+            )}
+            {field(
+              "father",
+              "Nombre del padre",
+              "Nombre completo",
+              "text",
+              true,
+            )}
+            {field(
+              "mother",
+              "Nombre de la madre",
+              "Nombre completo",
+              "text",
+              true,
+            )}
+          </div>
+          <p className="field-hint">
+            Revisa la escritura, las tildes y los apellidos.
+          </p>
+        </>
+      );
+    if (index === 1)
+      return (
+        <div className="form-grid">
+          {field(
+            "school",
+            "Unidad educativa",
+            "Nombre del colegio o institución",
+            "text",
+            false,
+            "span-2",
+          )}
+          {field("eventDate", "Fecha del acto", undefined, "date")}
+          {field("eventTime", "Hora del acto", undefined, "time")}
+          {field(
+            "venue",
+            "Lugar del acto",
+            "Nombre del lugar",
+            "text",
+            false,
+            "span-2",
+          )}
+          {field(
+            "address",
+            "Dirección del acto",
+            "Avenida, calle y número",
+            "text",
+            false,
+            "span-2",
+          )}
+          {field("city", "Ciudad", "Ej. La Paz")}
+          {field("year", "Año de promoción", "2026", "number")}
+        </div>
+      );
+    if (index === 2)
+      return (
+        <>
+          <label className="toggle-card" htmlFor="invita-reception">
+            <span>
+              <strong>Incluir recepción</strong>
+              <small>
+                Activa esta opción si habrá una recepción después del acto.
+              </small>
+            </span>
+            <input
+              id="invita-reception"
+              type="checkbox"
+              className="switch"
+              {...register("reception")}
+            />
+          </label>
+          {values.reception && (
+            <div className="form-grid reception-fields">
+              {field(
+                "receptionVenue",
+                "Lugar de la recepción",
+                "Nombre del salón",
+                "text",
+                false,
+                "span-2",
+              )}
+              {field(
+                "receptionAddress",
+                "Dirección de la recepción",
+                "Dirección completa",
+                "text",
+                false,
+                "span-2",
+              )}
+            </div>
+          )}
+          <div className="form-divider">
+            <span>
+              Padrinos <i>Opcional</i>
+            </span>
+          </div>
+          <p className="section-description">
+            Completa solo los padrinos que correspondan. Puedes agregar hasta
+            siete.
+          </p>
+          <div className="sponsors">
+            {sponsors.fields.map((sponsor, index) => (
+              <div className="sponsor-row" key={sponsor.id}>
+                <label htmlFor={`invita-sponsor-type-${index}`}>
+                  <span id={`sponsor-type-label-${index}`}>
+                    Tipo de padrino
+                  </span>
+                  <input
+                    id={`invita-sponsor-type-${index}`}
+                    {...register(`sponsors.${index}.type`)}
+                    placeholder="Ej. Torta"
+                    maxLength={60}
+                    aria-invalid={!!errors.sponsors?.[index]?.type}
+                    aria-labelledby={`sponsor-type-label-${index}`}
+                    aria-describedby={
+                      errors.sponsors?.[index]?.type
+                        ? `sponsor-type-error-${index}`
+                        : undefined
+                    }
+                  />
+                  {errors.sponsors?.[index]?.type && (
+                    <span
+                      id={`sponsor-type-error-${index}`}
+                      className="field-error"
+                    >
+                      {errors.sponsors[index].type?.message}
+                    </span>
+                  )}
+                </label>
+                <label htmlFor={`invita-sponsor-name-${index}`}>
+                  <span id={`sponsor-name-label-${index}`}>
+                    Nombre completo del padrino
+                  </span>
+                  <input
+                    id={`invita-sponsor-name-${index}`}
+                    {...register(`sponsors.${index}.name`)}
+                    placeholder="Nombre y apellido"
+                    maxLength={160}
+                    aria-invalid={!!errors.sponsors?.[index]?.name}
+                    aria-labelledby={`sponsor-name-label-${index}`}
+                    aria-describedby={
+                      errors.sponsors?.[index]?.name
+                        ? `sponsor-name-error-${index}`
+                        : undefined
+                    }
+                  />
+                  {errors.sponsors?.[index]?.name && (
+                    <span
+                      id={`sponsor-name-error-${index}`}
+                      className="field-error"
+                    >
+                      {errors.sponsors[index].name?.message}
+                    </span>
+                  )}
+                </label>
+                <button
+                  type="button"
+                  className="icon-button remove-sponsor"
+                  onClick={() => sponsors.remove(index)}
+                  aria-label={`Quitar padrino ${index + 1}`}
+                >
+                  <Trash2 size={18} />
+                </button>
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="button dashed full"
+            disabled={sponsors.fields.length >= 7 || busy}
+            onClick={() => sponsors.append({ type: "", name: "" })}
+          >
+            <Plus size={18} />
+            Agregar padrino
+          </button>
+        </>
+      );
+    return (
+      <>
+        <label className="standalone-label" htmlFor="invita-quantity">
+          Cantidad solicitada de invitaciones
+        </label>
+        <div
+          className="quantity-options"
+          role="radiogroup"
+          aria-label="Cantidades sugeridas"
+        >
+          {[50, 100, 200].map((quantity) => (
+            <label
+              key={quantity}
+              className={
+                "radio-card " + (values.quantity === quantity ? "selected" : "")
+              }
+            >
+              <input
+                type="radio"
+                name="quantity-choice"
+                checked={values.quantity === quantity}
+                onChange={() =>
+                  setValue("quantity", quantity, {
+                    shouldValidate: true,
+                    shouldDirty: true,
+                  })
+                }
+              />
+              <span className="radio-circle" />
+              <strong>{quantity}</strong>
+              <span>invitaciones</span>
+            </label>
+          ))}
+        </div>
+        <div className="quantity-custom">
+          <span>Escribe la cantidad que necesitas</span>
+          <div>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Reducir cantidad"
+              onClick={() =>
+                setValue(
+                  "quantity",
+                  Math.max(1, (Number(values.quantity) || 1) - 10),
+                  { shouldValidate: true, shouldDirty: true },
+                )
+              }
+            >
+              <Minus size={18} />
+            </button>
+            <input
+              id="invita-quantity"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={10000}
+              required
+              {...register("quantity", { valueAsNumber: true })}
+              aria-invalid={!!errors.quantity}
+              aria-describedby={
+                errors.quantity ? "quantity-error" : "quantity-hint"
+              }
+            />
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Aumentar cantidad"
+              onClick={() =>
+                setValue(
+                  "quantity",
+                  Math.min(10000, (Number(values.quantity) || 0) + 10),
+                  { shouldValidate: true, shouldDirty: true },
+                )
+              }
+            >
+              <Plus size={18} />
+            </button>
+          </div>
+        </div>
+        {errors.quantity && (
+          <p id="quantity-error" className="field-error">
+            {errors.quantity.message}
+          </p>
+        )}
+        <p id="quantity-hint" className="field-hint">
+          El equipo confirmará la cantidad y el precio.
+        </p>
+        <label htmlFor="invita-notes">
+          <span id="invita-notes-label">Indicaciones adicionales</span>{" "}
+          <span className="optional">Opcional</span>
+          <textarea
+            id="invita-notes"
+            {...register("notes")}
+            rows={3}
+            maxLength={1500}
+            placeholder="Escribe cualquier indicación para el equipo"
+            aria-invalid={!!errors.notes}
+            aria-labelledby="invita-notes-label"
+            aria-describedby={errors.notes ? "notes-error" : undefined}
+          />
+          {errors.notes && (
+            <span id="notes-error" className="field-error">
+              {errors.notes.message}
+            </span>
+          )}
+        </label>
+      </>
+    );
+  }
+
   return (
     <>
       <div className="page-top form-heading">
         <div>
-          <span className="eyebrow">
-            <span className="tiny-line" />{" "}
-            {order ? `EDITANDO ${order.code}` : "HECHO PARA TU GRAN DÍA"}
-          </span>
-          <h1>
-            {order ? (
-              <>
-                Cada detalle
-                <br />
-                <em>como tú lo quieres.</em>
-              </>
-            ) : (
-              <>
-                Un gran logro.
-                <br />
-                <em>Una gran invitación.</em>
-              </>
-            )}
-          </h1>
+          <h1>Datos de la invitación</h1>
           <p className="page-description">
-            Tú pones la historia. Nosotros la convertimos en una invitación.
+            Completa los datos tal como deben aparecer.
           </p>
+          {code && (
+            <p className="form-order-code">
+              Código: <strong>{code}</strong>
+            </p>
+          )}
         </div>
         <button
+          type="button"
           className="button subtle how-button"
           onClick={() => setHelp(true)}
         >
-          <CircleHelp size={17} />
-          Cómo funciona
+          <CircleHelp size={19} />
+          Cómo llenar
         </button>
       </div>
-      <div className="form-layout">
-        <div className="form-column">
-          <div className="stepper" aria-label="Progreso del formulario">
-            {steps.map((s, i) => (
-              <button
-                type="button"
-                key={s.name}
-                className={
-                  "step " +
-                  (step === i ? "current" : step > i ? "complete" : "")
-                }
-                disabled={i > step}
-                onClick={() => setStep(i)}
-                aria-current={i === step ? "step" : undefined}
-              >
-                <span className="step-number">
-                  {i < step ? <Check size={14} /> : i + 1}
-                </span>
-                <span className="step-label">{s.short}</span>
-                {i < 3 && <span className="step-connector" />}
-              </button>
-            ))}
-          </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (step < 3) void next();
-            }}
-            noValidate
-          >
-            <div className="card form-card">
-              <div className="form-section-title">
-                <span className="section-icon">
-                  {(() => {
-                    const Icon = steps[step].icon;
-                    return <Icon size={22} strokeWidth={1.6} />;
-                  })()}
-                </span>
-                <div>
-                  <p className="section-kicker">PASO {step + 1} DE 4</p>
-                  <h2 ref={titleRef} tabIndex={-1}>
-                    {steps[step].name}
-                  </h2>
-                </div>
-                <span className="step-count">
-                  0{step + 1}
-                  <span>/04</span>
-                </span>
-              </div>
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={step}
-                  initial={{ opacity: 0, y: 9 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.18 }}
-                  className="form-body"
-                >
-                  {step === 0 && (
-                    <>
-                      <p className="section-description">
-                        Empecemos por las personas detrás de este gran momento.
-                      </p>
-                      <div className="form-grid">
-                        {field(
-                          "customerName",
-                          "Tu nombre y apellido",
-                          "Persona que realiza el pedido",
-                        )}
-                        {field(
-                          "phone",
-                          "Celular de contacto",
-                          "Ej. 70012345",
-                          "tel",
-                        )}
-                      </div>
-                      <div className="form-divider">
-                        <span>LA PERSONA QUE CELEBRAMOS</span>
-                      </div>
-                      <div className="form-grid">
-                        {field(
-                          "graduate",
-                          "Nombre del graduado o graduada",
-                          "Tal como aparecerá en la invitación",
-                          "text",
-                          false,
-                          "span-2",
-                        )}
-                        {field(
-                          "father",
-                          "Nombre del padre",
-                          "Nombre completo",
-                          "text",
-                          true,
-                        )}
-                        {field(
-                          "mother",
-                          "Nombre de la madre",
-                          "Nombre completo",
-                          "text",
-                          true,
-                        )}
-                      </div>
-                      <div className="inline-tip">
-                        <Sparkles size={16} />
-                        <p>
-                          Revisa las tildes y los apellidos. Cada detalle
-                          cuenta.
-                        </p>
-                      </div>
-                    </>
-                  )}
-                  {step === 1 && (
-                    <>
-                      <p className="section-description">
-                        El lugar y la hora donde empieza un nuevo capítulo.
-                      </p>
-                      <div className="form-grid">
-                        {field(
-                          "school",
-                          "Unidad educativa",
-                          "Nombre del colegio o institución",
-                          "text",
-                          false,
-                          "span-2",
-                        )}
-                        {field(
-                          "eventDate",
-                          "Fecha del acto",
-                          undefined,
-                          "date",
-                        )}
-                        {field("eventTime", "Hora", undefined, "time")}
-                        {field(
-                          "venue",
-                          "Lugar del acto",
-                          "Ej. Teatro municipal",
-                          "text",
-                          false,
-                          "span-2",
-                        )}
-                        {field(
-                          "address",
-                          "Dirección",
-                          "Avenida, calle y número",
-                          "text",
-                          false,
-                          "span-2",
-                        )}
-                        {field("city", "Ciudad", "Ej. La Paz")}
-                        {field("year", "Promoción", "2026", "number")}
-                      </div>
-                    </>
-                  )}
-                  {step === 2 && (
-                    <>
-                      <p className="section-description">
-                        Agrega a quienes acompañarán este día especial.
-                      </p>
-                      <label className="toggle-card">
-                        <span>
-                          <strong>¿Habrá recepción?</strong>
-                          <small>
-                            Incluye el lugar de la celebración después del acto.
-                          </small>
-                        </span>
-                        <input
-                          type="checkbox"
-                          className="switch"
-                          {...register("reception")}
-                        />
-                      </label>
-                      {values.reception && (
-                        <div className="form-grid reception-fields">
-                          {field(
-                            "receptionVenue",
-                            "Lugar de la recepción",
-                            "Nombre del salón",
-                            "text",
-                            false,
-                            "span-2",
-                          )}
-                          {field(
-                            "receptionAddress",
-                            "Dirección de la recepción",
-                            "Dirección completa",
-                            "text",
-                            false,
-                            "span-2",
-                          )}
-                        </div>
-                      )}
-                      <div className="form-divider">
-                        <span>
-                          PADRINOS <i>Opcional</i>
-                        </span>
-                      </div>
-                      <p className="section-description">
-                        De torta, graduación, amplificación… tú eliges.
-                      </p>
-                      <div className="sponsors">
-                        {sponsors.fields.map((s, i) => (
-                          <div className="sponsor-row" key={s.id}>
-                            <label>
-                              Tipo de padrino
-                              <input
-                                {...register(`sponsors.${i}.type`)}
-                                placeholder="Ej. Torta"
-                                maxLength={60}
-                              />
-                              {errors.sponsors?.[i]?.type && (
-                                <span className="field-error">
-                                  {errors.sponsors[i].type?.message}
-                                </span>
-                              )}
-                            </label>
-                            <label>
-                              Nombre completo
-                              <input
-                                {...register(`sponsors.${i}.name`)}
-                                placeholder="Nombre y apellido"
-                                maxLength={160}
-                              />
-                              {errors.sponsors?.[i]?.name && (
-                                <span className="field-error">
-                                  {errors.sponsors[i].name?.message}
-                                </span>
-                              )}
-                            </label>
-                            <button
-                              className="icon-button remove-sponsor"
-                              type="button"
-                              onClick={() => sponsors.remove(i)}
-                              aria-label={"Quitar padrino " + (i + 1)}
-                            >
-                              <Trash2 size={17} />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        className="button dashed full"
-                        disabled={sponsors.fields.length >= 7}
-                        onClick={() => sponsors.append({ type: "", name: "" })}
-                      >
-                        <Plus size={17} />
-                        Agregar padrino
-                      </button>
-                    </>
-                  )}
-                  {step === 3 && (
-                    <>
-                      <p className="section-description">
-                        Ya casi está. Elige la cantidad y revisa tus datos.
-                      </p>
-                      <label className="standalone-label">
-                        ¿Cuántas invitaciones necesitas?
-                      </label>
-                      <div
-                        className="quantity-options"
-                        role="radiogroup"
-                        aria-label="Cantidad de invitaciones"
-                      >
-                        {[50, 100, 200].map((q) => (
-                          <label
-                            key={q}
-                            className={
-                              "radio-card " +
-                              (values.quantity === q ? "selected" : "")
-                            }
-                          >
-                            <input
-                              type="radio"
-                              name="quantity-choice"
-                              checked={values.quantity === q}
-                              onChange={() =>
-                                setValue("quantity", q, {
-                                  shouldValidate: true,
-                                })
-                              }
-                            />
-                            <span className="radio-circle" />
-                            <strong>{q}</strong>
-                            <span>invitaciones</span>
-                            {q === 100 && <small>La más elegida</small>}
-                          </label>
-                        ))}
-                      </div>
-                      <div className="quantity-custom">
-                        <span>Otra cantidad</span>
-                        <div>
-                          <button
-                            type="button"
-                            aria-label="Reducir cantidad"
-                            className="icon-button"
-                            onClick={() =>
-                              setValue(
-                                "quantity",
-                                Math.max(1, values.quantity - 10),
-                              )
-                            }
-                          >
-                            <Minus size={16} />
-                          </button>
-                          <input
-                            aria-label="Cantidad de invitaciones"
-                            type="number"
-                            min={1}
-                            max={10000}
-                            {...register("quantity", { valueAsNumber: true })}
-                          />
-                          <button
-                            type="button"
-                            aria-label="Aumentar cantidad"
-                            className="icon-button"
-                            onClick={() =>
-                              setValue(
-                                "quantity",
-                                Math.min(10000, values.quantity + 10),
-                              )
-                            }
-                          >
-                            <Plus size={16} />
-                          </button>
-                        </div>
-                      </div>
-                      {errors.quantity && (
-                        <p className="field-error">{errors.quantity.message}</p>
-                      )}
-                      <label>
-                        ¿Algo más que debamos saber?
-                        <span className="optional">Opcional</span>
-                        <textarea
-                          {...register("notes")}
-                          rows={3}
-                          maxLength={1500}
-                          placeholder="Una indicación especial, una idea, un detalle…"
-                        />
-                      </label>
-                      <div className="review-box">
-                        <div>
-                          <CheckCheck size={17} />
-                          <strong>Un último vistazo</strong>
-                          <button
-                            type="button"
-                            className="text-button"
-                            onClick={() => setStep(0)}
-                          >
-                            Editar
-                          </button>
-                        </div>
-                        <dl>
-                          <dt>Solicitante</dt>
-                          <dd>
-                            {values.customerName} · {values.phone}
-                          </dd>
-                          <dt>Graduado/a</dt>
-                          <dd>{values.graduate}</dd>
-                          <dt>Graduación</dt>
-                          <dd>
-                            {values.school} · {values.city}
-                          </dd>
-                          <dt>Fecha y hora</dt>
-                          <dd>
-                            {values.eventDate} · {values.eventTime}
-                          </dd>
-                          <dt>Lugar</dt>
-                          <dd>
-                            {values.venue} · {values.address}
-                          </dd>
-                          {values.reception && (
-                            <>
-                              <dt>Recepción</dt>
-                              <dd>
-                                {values.receptionVenue} ·{" "}
-                                {values.receptionAddress}
-                              </dd>
-                            </>
-                          )}
-                          <dt>Padrinos</dt>
-                          <dd>{values.sponsors?.length || "Sin padrinos"}</dd>
-                        </dl>
-                      </div>
-                      <div className="info-note">
-                        <CircleHelp size={19} />
-                        <p>
-                          La cantidad y el precio se confirmarán al revisar tu
-                          pedido. Aquí no se realiza ningún cobro.
-                        </p>
-                      </div>
-                    </>
-                  )}
-                </motion.div>
-              </AnimatePresence>
-              {error && (
-                <p className="error-box" role="alert">
-                  {error}
-                </p>
-              )}
-              <div className="form-actions">
-                <span className="required-note">
-                  {step === 0
-                    ? "* Los nombres de los padres son opcionales."
-                    : step === 3
-                      ? "Al guardar, el equipo recibe tu información."
-                      : "Tu borrador se guarda en este dispositivo."}
-                </span>
-                <div>
-                  {step > 0 && (
-                    <button
-                      type="button"
-                      className="button secondary"
-                      disabled={busy}
-                      onClick={() => setStep(step - 1)}
-                    >
-                      <ChevronLeft size={16} />
-                      Atrás
-                    </button>
-                  )}
-                  {step < 3 ? (
-                    <button
-                      key="continue"
-                      type="button"
-                      className="button primary"
-                      disabled={busy}
-                      onClick={next}
-                    >
-                      {busy ? <span className="spinner" /> : null}Continuar
-                    </button>
-                  ) : (
-                    <button
-                      key="send"
-                      type="button"
-                      className="button primary"
-                      disabled={busy}
-                      onClick={handleSubmit(submit, invalid)}
-                    >
-                      {busy ? (
-                        <span className="spinner" />
-                      ) : (
-                        <Check size={17} />
-                      )}
-                      {order ? "Guardar cambios y avisar" : "Enviar mi pedido"}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </form>
-          <p className="draft-note">
-            <Save size={13} />
-            {saved
-              ? "Borrador guardado en este dispositivo"
-              : "No pudimos guardar el borrador en este navegador"}
-            <span>Acceso mediante tu nombre y apellido</span>
-          </p>
-        </div>
-        <aside className="preview-column">
-          <div className="preview-header">
-            <span>
-              <span className="live-dot" /> TU INVITACIÓN, PASO A PASO
-            </span>
-            <span>Vista previa</span>
-          </div>
-          <div className="invitation-scene">
-            <div className="scene-orbit orbit-one" />
-            <div className="scene-orbit orbit-two" />
-            <span className="scene-sparkle one">✧</span>
-            <span className="scene-sparkle two">✦</span>
-            <div className="back-paper" />
-            <InvitationPaper data={values} />
-            <span className="scene-tag">
-              <Sparkles size={13} />
-              Un recuerdo para siempre
-            </span>
-          </div>
-          <p className="preview-caption">
-            Una pequeña idea de lo que viene.
-            <br />
-            <strong>El diseño final se coordina con nuestro equipo.</strong>
-          </p>
-          <div className="mini-promise">
-            <span>
-              <LockKeyhole size={17} />
-            </span>
+      <div className="form-workspace">
+        {draftConflict && (
+          <div className="draft-conflict info-note" role="alert">
             <div>
-              <strong>Cada detalle, en buenas manos.</strong>
+              <strong>Elige qué datos quieres continuar editando.</strong>
               <p>
-                Recibimos tu información y la revisamos contigo antes de
-                producir.
+                Tienes un borrador local distinto de la invitación guardada. Los
+                datos pudieron cambiar desde otro dispositivo. Conservaremos tu
+                borrador hasta que elijas una opción.
+              </p>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={useSavedData}
+                >
+                  Usar datos guardados
+                </button>
+                <button
+                  type="button"
+                  className="button primary"
+                  onClick={recoverDraft}
+                >
+                  Recuperar mi borrador
+                </button>
+              </div>
+              <p className="field-hint">
+                Recuperar el borrador permite enviarlo sobre la versión guardada
+                cuando pulses Guardar cambios y avisar.
               </p>
             </div>
           </div>
-        </aside>
+        )}
+        <div
+          className="form-mode-switch segmented"
+          role="group"
+          aria-label="Vista del formulario"
+        >
+          <button
+            type="button"
+            disabled={busy || draftConflict}
+            className={mode === "full" ? "active" : ""}
+            aria-pressed={mode === "full"}
+            onClick={() => chooseMode("full")}
+          >
+            Formulario completo
+          </button>
+          <button
+            type="button"
+            disabled={busy || draftConflict}
+            className={mode === "steps" ? "active" : ""}
+            aria-pressed={mode === "steps"}
+            onClick={() => chooseMode("steps")}
+          >
+            Por pasos
+          </button>
+        </div>
+        {mode === "steps" && (
+          <nav className="stepper" aria-label="Progreso del formulario">
+            {steps.map((section, index) => (
+              <button
+                type="button"
+                key={section.name}
+                className={
+                  "step " +
+                  (step === index ? "current" : step > index ? "complete" : "")
+                }
+                disabled={busy || draftConflict || index > step}
+                onClick={() => goToStep(index)}
+                aria-current={index === step ? "step" : undefined}
+              >
+                <span className="step-number">
+                  {index < step ? <Check size={16} /> : index + 1}
+                </span>
+                <span className="step-label">{section.short}</span>
+                {index < 3 && <span className="step-connector" />}
+              </button>
+            ))}
+          </nav>
+        )}
+        <form
+          ref={formElement}
+          className={"invitation-form form-mode-" + mode}
+          onSubmit={onSubmit}
+          noValidate
+          aria-busy={busy}
+        >
+          <fieldset className="form-fields" disabled={busy || draftConflict}>
+            {steps.map((section, index) => {
+              if (mode === "steps" && index !== step) return null;
+              const Icon = section.icon;
+              return (
+                <section
+                  key={section.name}
+                  className="card form-card form-section"
+                  aria-labelledby={`invita-section-${index}`}
+                >
+                  <div className="form-section-title">
+                    <span className="section-icon">
+                      <Icon size={24} />
+                    </span>
+                    <div>
+                      <p className="section-kicker">
+                        {mode === "steps"
+                          ? `PASO ${index + 1} DE 4`
+                          : `SECCIÓN ${index + 1}`}
+                      </p>
+                      <h2
+                        id={`invita-section-${index}`}
+                        tabIndex={-1}
+                        ref={(node) => {
+                          headings.current[index] = node;
+                        }}
+                      >
+                        {section.name}
+                      </h2>
+                    </div>
+                    <span className="step-count">
+                      0{index + 1}
+                      <span>/04</span>
+                    </span>
+                  </div>
+                  <div className="form-body">{sectionBody(index)}</div>
+                </section>
+              );
+            })}
+          </fieldset>
+          {error && (
+            <div className="error-box" role="alert">
+              <p>{error}</p>
+              {serverConflict && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={() => window.location.reload()}
+                >
+                  Volver a cargar
+                </button>
+              )}
+            </div>
+          )}
+          <div className="form-actions">
+            <span className="required-note">
+              {mode === "steps" && step < 3
+                ? "Tu borrador se guarda en este dispositivo."
+                : "Al enviar, el equipo recibe tus datos."}
+            </span>
+            <div>
+              {mode === "steps" && step > 0 && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={busy || draftConflict}
+                  onClick={() => goToStep(step - 1)}
+                >
+                  <ChevronLeft size={18} />
+                  Atrás
+                </button>
+              )}
+              <button
+                type="submit"
+                className="button primary"
+                disabled={
+                  busy ||
+                  draftConflict ||
+                  serverConflict ||
+                  (!!savedId &&
+                    !dirty.current &&
+                    (mode === "full" || step === 3))
+                }
+              >
+                {busy ? (
+                  <span className="spinner" />
+                ) : mode === "steps" && step < 3 ? (
+                  <ChevronRight size={18} />
+                ) : (
+                  <Check size={18} />
+                )}
+                {mode === "steps" && step < 3
+                  ? "Continuar"
+                  : savedId
+                    ? "Guardar cambios y avisar"
+                    : "Enviar invitación"}
+              </button>
+            </div>
+          </div>
+        </form>
+        {submitted && (
+          <div
+            className="form-success"
+            role="status"
+            tabIndex={-1}
+            ref={successStatus}
+          >
+            <Check size={20} />
+            <p>
+              <strong>
+                {submitted.edited
+                  ? "Cambios guardados."
+                  : "Invitación enviada."}
+              </strong>{" "}
+              Código {submitted.code}.{" "}
+              {submitted.edited
+                ? "El equipo recibió el aviso de actualización."
+                : "El equipo recibió tus datos."}{" "}
+              Puedes continuar editando aquí.
+            </p>
+          </div>
+        )}
+        <p className="draft-note" role="status">
+          <Save size={15} />
+          {saved === null
+            ? "Sin cambios pendientes en este dispositivo."
+            : saved
+              ? "Borrador guardado en este dispositivo."
+              : "No pudimos guardar el borrador en este navegador."}
+        </p>
       </div>
       <Onboarding open={help} onOpenChange={setHelp} />
     </>

@@ -14,6 +14,8 @@ import {
   setDoc,
   serverTimestamp,
   updateDoc,
+  writeBatch,
+  runTransaction,
 } from "firebase/firestore";
 import { emptyInvitation } from "../src/model";
 
@@ -87,6 +89,7 @@ suite("Permisos de pedidos y administradores", () => {
       await setDoc(doc(c.firestore(), "users/client-a"), {
         name: details.customerName,
         email: clientEmail,
+        phone: details.phone,
         kind: "client",
         enabled: true,
         createdAt: serverTimestamp(),
@@ -106,6 +109,68 @@ suite("Permisos de pedidos y administradores", () => {
     await assertSucceeds(setDoc(doc(db, "orders/one"), order()));
     await assertSucceeds(getDoc(doc(db, "orders/one")));
   });
+  it("permite comprobar solo el pedido inicial propio cuando todavía no existe", async () => {
+    const db = env
+      .authenticatedContext("client-a", { email: clientEmail })
+      .firestore();
+    const missing = await assertSucceeds(
+      getDoc(doc(db, "orders/cliente-client-a")),
+    );
+    expect(missing.exists()).toBe(false);
+    await assertFails(getDoc(doc(db, "orders/cliente-client-b")));
+    await assertFails(getDoc(doc(db, "orders/random-missing")));
+    await updateDoc(
+      doc(env.authenticatedContext("owner").firestore(), "users/client-a"),
+      { enabled: false },
+    );
+    await assertFails(getDoc(doc(db, "orders/cliente-client-a")));
+  });
+  it("crea un único pedido inicial cuando dos dispositivos lo envían simultáneamente", async () => {
+    const db = env
+      .authenticatedContext("client-a", { email: clientEmail })
+      .firestore();
+    const ref = doc(db, "orders/cliente-client-a");
+    const phone = "+591 (700) 12-345";
+    let reads = 0;
+    let release!: () => void;
+    const bothDevicesRead = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const send = () =>
+      runTransaction(db, async (transaction) => {
+        const existing = await transaction.get(ref);
+        if (existing.exists()) throw new Error("already-exists");
+        reads += 1;
+        if (reads === 2) release();
+        await bothDevicesRead;
+        transaction.set(ref, {
+          ...order(),
+          phone,
+          details: { ...details, phone },
+        });
+        transaction.update(doc(db, "users/client-a"), { phone });
+        return ref.id;
+      });
+    const results = await Promise.allSettled([send(), send()]);
+    expect(results.map((result) => result.status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    const rejected = results.find(
+      (result) => result.status === "rejected",
+    ) as PromiseRejectedResult;
+    expect(rejected.reason.message).toBe("already-exists");
+    const orders = await getDocs(
+      collection(env.authenticatedContext("owner").firestore(), "orders"),
+    );
+    expect(orders.docs.map((item) => item.id)).toEqual(["cliente-client-a"]);
+    const saved = orders.docs[0].data();
+    expect(saved.ownerId).toBe("client-a");
+    expect(saved.phone).toBe(phone);
+    expect(saved.createdAt.seconds).toBeGreaterThan(0);
+    expect(saved.createdAt.isEqual(saved.updatedAt)).toBe(true);
+    expect((await getDoc(doc(db, "users/client-a"))).data()!.phone).toBe(phone);
+  });
   it("exige un perfil de cliente con nombre y apellido antes de enviar", async () => {
     const db = env
       .authenticatedContext("new-client", {
@@ -120,6 +185,7 @@ suite("Permisos de pedidos y administradores", () => {
         setDoc(doc(db, "users/new-client"), {
           name,
           email: newClientEmail,
+          phone: details.phone,
           kind: "client",
           enabled: true,
           createdAt: serverTimestamp(),
@@ -130,6 +196,7 @@ suite("Permisos de pedidos y administradores", () => {
       setDoc(doc(db, "users/new-client"), {
         name: "Samuel Valencia",
         email: "suplantado@example.com",
+        phone: details.phone,
         kind: "client",
         enabled: true,
         createdAt: serverTimestamp(),
@@ -139,12 +206,46 @@ suite("Permisos de pedidos y administradores", () => {
       setDoc(doc(db, "users/new-client"), {
         name: "Samuel Valencia",
         email: newClientEmail,
+        phone: details.phone,
         kind: "client",
         enabled: true,
         createdAt: serverTimestamp(),
       }),
     );
     await assertSucceeds(setDoc(doc(db, "orders/new"), newOrder));
+  });
+  it("exige un celular válido al registrar clientes", async () => {
+    const db = env
+      .authenticatedContext("new-client", { email: newClientEmail })
+      .firestore();
+    const profile = {
+      name: "Samuel Valencia",
+      email: newClientEmail,
+      kind: "client",
+      enabled: true,
+      createdAt: serverTimestamp(),
+    };
+    await assertFails(setDoc(doc(db, "users/new-client"), profile));
+    for (const phone of [
+      null,
+      70012345,
+      "",
+      "123456",
+      "-------",
+      "1".repeat(16),
+      "1".repeat(25),
+      "700abc55",
+    ]) {
+      await assertFails(
+        setDoc(doc(db, "users/new-client"), { ...profile, phone }),
+      );
+    }
+    await assertSucceeds(
+      setDoc(doc(db, "users/new-client"), {
+        ...profile,
+        phone: "+591 (700) 12-345",
+      }),
+    );
   });
   it("permite registrar cuentas del equipo con correo real y conserva el formato anterior", async () => {
     const db = env
@@ -199,6 +300,7 @@ suite("Permisos de pedidos y administradores", () => {
     const profile = {
       name: "Samuel Valencia",
       email: newClientEmail,
+      phone: details.phone,
       createdAt: serverTimestamp(),
     };
     await assertFails(setDoc(doc(db, "users/new-client"), profile));
@@ -246,25 +348,127 @@ suite("Permisos de pedidos y administradores", () => {
     await assertFails(getDoc(doc(db, "users/client-b")));
     await assertFails(getDocs(collection(db, "users")));
   });
-  it("acepta las siete filas de padrinos del formulario", async () => {
+  it("permite actualizar solo el celular propio y mantiene la identidad y los permisos", async () => {
+    const db = env
+      .authenticatedContext("client-a", { email: clientEmail })
+      .firestore();
+    const ref = doc(db, "users/client-a");
+    await assertSucceeds(updateDoc(ref, { phone: "+591 70012346" }));
+    expect((await getDoc(ref)).data()!.phone).toBe("+591 70012346");
+    for (const phone of [
+      null,
+      70012345,
+      "123",
+      "-------",
+      "1".repeat(16),
+      "1".repeat(25),
+      "700abc55",
+    ]) {
+      await assertFails(updateDoc(ref, { phone }));
+    }
+    for (const change of [
+      { name: "Otra Persona" },
+      { email: "otra@example.com" },
+      { kind: "team" },
+      { enabled: false },
+      { createdAt: serverTimestamp() },
+      { unexpected: true },
+    ]) {
+      await assertFails(updateDoc(ref, { phone: "70012347", ...change }));
+    }
+    await assertFails(
+      updateDoc(doc(db, "users/client-b"), { phone: "70012347" }),
+    );
+  });
+  it("conserva clientes antiguos sin celular y permite completar su referencia", async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "users/legacy-client"), {
+        name: "Cliente Anterior",
+        email: newClientEmail,
+        kind: "client",
+        enabled: true,
+        createdAt: serverTimestamp(),
+      });
+    });
+    const db = env
+      .authenticatedContext("legacy-client", { email: newClientEmail })
+      .firestore();
+    await assertSucceeds(
+      setDoc(doc(db, "orders/legacy"), {
+        ...order(),
+        ownerId: "legacy-client",
+      }),
+    );
+    await assertSucceeds(getDoc(doc(db, "orders/legacy")));
+    await assertSucceeds(
+      updateDoc(doc(db, "users/legacy-client"), { phone: "70012345" }),
+    );
+    expect((await getDoc(doc(db, "users/legacy-client"))).data()!.phone).toBe(
+      "70012345",
+    );
+  });
+  it("guarda y corrige siete padrinos junto con el celular del perfil en una operación atómica", async () => {
     const db = env.authenticatedContext("client-a").firestore();
     const sponsors = Array.from({ length: 7 }, () => ({
       type: "Graduación",
       name: "Padrino Prueba",
     }));
+    const phone = "+591 (700) 12-345";
+    const batch = writeBatch(db);
+    batch.set(doc(db, "orders/many"), {
+      ...order(),
+      phone,
+      details: { ...details, sponsors, phone },
+    });
+    batch.update(doc(db, "users/client-a"), { phone });
+    await assertSucceeds(batch.commit());
+    expect((await getDoc(doc(db, "users/client-a"))).data()!.phone).toBe(phone);
+
+    const revisedPhone = "70112345";
+    const editBatch = writeBatch(db);
+    editBatch.update(doc(db, "orders/many"), {
+      ...clientEdit(),
+      phone: revisedPhone,
+      details: { ...clientEdit().details, sponsors, phone: revisedPhone },
+    });
+    editBatch.update(doc(db, "users/client-a"), { phone: revisedPhone });
+    await assertSucceeds(editBatch.commit());
+    expect((await getDoc(doc(db, "users/client-a"))).data()!.phone).toBe(
+      revisedPhone,
+    );
+  });
+  it("valida entre siete y quince dígitos del celular al crear y corregir pedidos", async () => {
+    const db = env.authenticatedContext("client-a").firestore();
+    const ref = doc(db, "orders/phone");
+    const phone = "+591 (700) 12-345";
     await assertSucceeds(
-      setDoc(doc(db, "orders/many"), {
+      setDoc(ref, {
         ...order(),
-        details: {
-          ...details,
-          sponsors,
-        },
+        phone,
+        details: { ...details, phone },
       }),
     );
+    for (const invalidPhone of ["-------", "1".repeat(16), "+591 12-3"]) {
+      await assertFails(
+        setDoc(doc(db, "orders/bad-phone"), {
+          ...order(),
+          phone: invalidPhone,
+          details: { ...details, phone: invalidPhone },
+        }),
+      );
+      await assertFails(
+        updateDoc(ref, {
+          ...clientEdit(),
+          phone: invalidPhone,
+          details: { ...clientEdit().details, phone: invalidPhone },
+        }),
+      );
+    }
     await assertSucceeds(
-      updateDoc(doc(db, "orders/many"), {
+      updateDoc(ref, {
         ...clientEdit(),
-        details: { ...clientEdit().details, sponsors },
+        phone,
+        details: { ...clientEdit().details, phone },
       }),
     );
   });
