@@ -406,6 +406,15 @@ export default function InvitationForm({ order }: { order?: Order }) {
   ) => {
     const message = errors[name]?.message;
     const id = "invita-" + name;
+    const pending =
+      !!order &&
+      (name === "address" || name === "city" || name === "receptionAddress") &&
+      !order.details[name].trim() &&
+      !String(values[name] ?? "").trim();
+    const describedBy =
+      [message ? id + "-error" : "", pending ? id + "-pending" : ""]
+        .filter(Boolean)
+        .join(" ") || undefined;
     return (
       <label className={className} htmlFor={id}>
         <span id={id + "-label"}>{label}</span>
@@ -430,12 +439,17 @@ export default function InvitationForm({ order }: { order?: Order }) {
           {...register(name, { valueAsNumber: type === "number" })}
           aria-invalid={!!message}
           aria-labelledby={id + "-label"}
-          aria-describedby={message ? id + "-error" : undefined}
+          aria-describedby={describedBy}
         />
         {message && (
           <span id={id + "-error"} className="field-error">
             {message}
           </span>
+        )}
+        {pending && (
+          <small id={id + "-pending"} className="field-hint">
+            Pendiente: falta completar este dato.
+          </small>
         )}
       </label>
     );

@@ -52,6 +52,14 @@
 .apply-design-button {
   margin: 5px 0 20px;
 }
+.detail-pending {
+  display: block;
+  margin-top: 5px;
+  color: #85611a;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
 
 @media (max-width: 480px) {
   .admin-orders-grid .admin-order-card {

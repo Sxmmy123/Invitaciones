@@ -408,17 +408,36 @@ function OrderDetails({
         <dt>Lugar del acto</dt>
         <dd>{o.details.venue}</dd>
         <dt>Dirección</dt>
-        <dd>{o.details.address}</dd>
+        <dd>
+          {o.details.address || "—"}
+          {!o.details.address.trim() && (
+            <small className="detail-pending">
+              Pendiente: falta completar la dirección.
+            </small>
+          )}
+        </dd>
         <dt>Ciudad / promoción</dt>
         <dd>
-          {o.details.city} · {o.details.year}
+          {o.details.city || "—"} · {o.details.year}
+          {!o.details.city.trim() && (
+            <small className="detail-pending">
+              Pendiente: falta completar la ciudad.
+            </small>
+          )}
         </dd>
         {o.details.reception && (
           <>
             <dt>Recepción</dt>
             <dd>{o.details.receptionVenue}</dd>
             <dt>Dirección recepción</dt>
-            <dd>{o.details.receptionAddress}</dd>
+            <dd>
+              {o.details.receptionAddress || "—"}
+              {!o.details.receptionAddress.trim() && (
+                <small className="detail-pending">
+                  Pendiente: falta completar la dirección.
+                </small>
+              )}
+            </dd>
           </>
         )}
         {o.details.sponsors.map((s, i) => (
