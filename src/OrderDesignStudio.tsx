@@ -38,21 +38,8 @@ import {
   type OrderArtwork,
 } from "./artwork-services";
 import "./designs.css";
+import { prepareDesignImage } from "./image-preparation";
 
-async function imageSize(file: Blob) {
-  const image = await createImageBitmap(file);
-  const size = { width: image.width, height: image.height };
-  image.close();
-  if (
-    size.width > 20000 ||
-    size.height > 20000 ||
-    size.width * size.height > 40_000_000
-  )
-    throw new Error(
-      "La imagen es demasiado grande. Usa hasta 40 megapíxeles y 20 000 px por lado.",
-    );
-  return size;
-}
 function useAsset(path: string) {
   const [state, setState] = useState<{
     path: string;
@@ -340,13 +327,13 @@ export default function OrderDesignStudio() {
   }
   async function addBackground(file?: File) {
     if (!design || !file) return;
-    await run("Subiendo fondo…", async () => {
-      const size = await imageSize(file);
-      if (size.width !== design.width || size.height !== design.height)
+    await run("Preparando y subiendo fondo…", async () => {
+      const prepared = await prepareDesignImage(file);
+      if (prepared.width !== design.width || prepared.height !== design.height)
         throw new Error(
           "El fondo debe tener las mismas dimensiones que la imagen original.",
         );
-      const path = await uploadDesignAsset(design.id, file, "images");
+      const path = await uploadDesignAsset(design.id, prepared.file, "images");
       change({ backgroundPath: path });
       toast(
         "Fondo añadido. Desactiva la cobertura de color en las zonas que ya no contienen texto.",

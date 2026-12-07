@@ -220,6 +220,10 @@
   margin-top: 5px;
   color: #99434a;
 }
+.library-upload-item p.library-upload-adjustment {
+  color: #326748;
+  font-size: 0.74rem;
+}
 .library-upload-state {
   font-size: 0.73rem;
   color: var(--muted);

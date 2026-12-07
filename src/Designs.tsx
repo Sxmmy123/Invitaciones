@@ -22,10 +22,11 @@ import {
   watchDesignUsage,
 } from "./design-services";
 import "./design-library.css";
+import { prepareDesignImage } from "./image-preparation";
+import DesignImageViewer from "./DesignImageViewer";
 
 type UploadStatus =
   "waiting" | "validating" | "uploading" | "saving" | "saved" | "error";
-type ImageSize = { width: number; height: number };
 type SortOrder = "used" | "recent" | "name";
 type UploadItem = {
   id: string;
@@ -33,76 +34,23 @@ type UploadItem = {
   name: string;
   status: UploadStatus;
   error: string;
-  size?: ImageSize;
+  prepared?: Awaited<ReturnType<typeof prepareDesignImage>>;
+  imageInfo?: {
+    width: number;
+    height: number;
+    size: number;
+    converted: boolean;
+  };
   originalPath?: string;
 };
 const uploadLabels: Record<UploadStatus, string> = {
   waiting: "En espera",
-  validating: "Validando",
+  validating: "Preparando",
   uploading: "Subiendo",
   saving: "Guardando",
   saved: "Guardada",
   error: "No se pudo guardar",
 };
-
-async function imageSize(file: File): Promise<ImageSize> {
-  const extension = file.name.split(".").pop()?.toLowerCase();
-  if (
-    !["png", "jpg", "jpeg", "webp"].includes(extension || "") ||
-    (file.type &&
-      !["image/png", "image/jpeg", "image/webp"].includes(file.type))
-  )
-    throw new Error("Usa una imagen PNG, JPG o WebP.");
-  if (!file.size || file.size > 20 * 1024 * 1024)
-    throw new Error(
-      "La imagen debe tener contenido y pesar como máximo 20 MB.",
-    );
-  let size: ImageSize;
-  if (typeof createImageBitmap === "function") {
-    let image: ImageBitmap;
-    try {
-      image = await createImageBitmap(file);
-    } catch {
-      throw new Error(
-        "No se pudo abrir la imagen. Comprueba que el archivo no esté dañado.",
-      );
-    }
-    try {
-      size = { width: image.width, height: image.height };
-    } finally {
-      image.close();
-    }
-  } else {
-    const url = URL.createObjectURL(file);
-    try {
-      size = await new Promise<ImageSize>((resolve, reject) => {
-        const image = new Image();
-        image.onload = () =>
-          resolve({ width: image.naturalWidth, height: image.naturalHeight });
-        image.onerror = () =>
-          reject(
-            new Error(
-              "No se pudo abrir la imagen. Comprueba que el archivo no esté dañado.",
-            ),
-          );
-        image.src = url;
-      });
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
-  if (
-    !size.width ||
-    !size.height ||
-    size.width > 20000 ||
-    size.height > 20000 ||
-    size.width * size.height > 40_000_000
-  )
-    throw new Error(
-      "Usa una imagen de hasta 40 megapíxeles y 20 000 px por lado.",
-    );
-  return size;
-}
 
 function imageName(file: File) {
   const name = file.name.replace(/\.[^.]+$/, "").trim();
@@ -214,38 +162,6 @@ function DesignCard({
         <p className="library-deleting-note">Eliminación pendiente.</p>
       )}
     </article>
-  );
-}
-
-function ImagePreview({ design }: { design: DesignTemplate }) {
-  const asset = useAsset(design.originalPath);
-  return (
-    <div className="library-preview">
-      {asset.error ? (
-        <div className="library-preview-error">
-          <p className="error-box" role="alert">
-            {asset.error}
-          </p>
-          <button
-            type="button"
-            className="button secondary"
-            onClick={asset.retry}
-          >
-            <RotateCcw size={18} />
-            Volver a cargar imagen
-          </button>
-        </div>
-      ) : asset.url ? (
-        <img
-          src={asset.url}
-          alt={`Imagen original de ${design.name}`}
-          width={design.width}
-          height={design.height}
-        />
-      ) : (
-        <Loading />
-      )}
-    </div>
   );
 }
 
@@ -396,7 +312,8 @@ export default function Designs() {
       // fails after the creation transaction has already committed.
       if (item.status === "saved" && patch.status && patch.status !== "saved")
         return item;
-      return { ...item, ...patch };
+      const next = { ...item, ...patch };
+      return next.status === "saved" ? { ...next, prepared: undefined } : next;
     });
     if (mounted.current) setQueue(queueRef.current);
   }
@@ -420,7 +337,7 @@ export default function Designs() {
         );
         queueRef.current = queueRef.current.map((item) =>
           confirmedIds.current.has(item.id)
-            ? { ...item, status: "saved", error: "" }
+            ? { ...item, status: "saved", error: "", prepared: undefined }
             : item,
         );
         setQueue(queueRef.current);
@@ -448,16 +365,28 @@ export default function Designs() {
         }
         try {
           updateJob(id, { status: "validating", error: "" });
-          const size = item.size || (await imageSize(item.file));
-          updateJob(id, { size });
+          const prepared =
+            item.prepared || (await prepareDesignImage(item.file));
+          const size = { width: prepared.width, height: prepared.height };
+          updateJob(id, {
+            prepared,
+            imageInfo: {
+              ...size,
+              size: prepared.file.size,
+              converted: prepared.converted,
+            },
+          });
           if (!mounted.current || activeUid.current !== owner) break;
           let path = item.originalPath;
           if (!path) {
             updateJob(id, { status: "uploading" });
-            const extension = item.file.name.split(".").pop()!.toLowerCase();
+            const extension = prepared.file.name
+              .split(".")
+              .pop()!
+              .toLowerCase();
             path = await uploadDesignAsset(
               id,
-              item.file,
+              prepared.file,
               "images",
               `original.${extension}`,
             );
@@ -599,8 +528,8 @@ export default function Designs() {
         />
       </div>
       <p className="library-file-hint">
-        Puedes elegir una o varias imágenes PNG, JPG o WebP. Hasta 20 MB por
-        imagen.
+        Puedes elegir una o varias imágenes PNG, JPG o WebP. Las imágenes
+        grandes se ajustan automáticamente antes de subirlas.
       </p>
       {!!queue.length && (
         <section
@@ -652,6 +581,18 @@ export default function Designs() {
                 </span>
                 <div>
                   <strong>{item.file.name}</strong>
+                  {item.imageInfo?.converted && (
+                    <p className="library-upload-adjustment">
+                      Ajustada automáticamente a{" "}
+                      {item.imageInfo.width.toLocaleString("es-BO")} ×{" "}
+                      {item.imageInfo.height.toLocaleString("es-BO")} px ·{" "}
+                      {(item.imageInfo.size / 1024 / 1024).toLocaleString(
+                        "es-BO",
+                        { maximumFractionDigits: 1 },
+                      )}{" "}
+                      MB.
+                    </p>
+                  )}
                   {item.error && <p>{item.error}</p>}
                 </div>
                 <span className="library-upload-state">
@@ -733,17 +674,16 @@ export default function Designs() {
         </div>
       )}
       {preview && (
-        <Sheet
-          open
-          onOpenChange={(open) => {
-            if (!open) setPreview(null);
-          }}
-          title={preview.name}
-          wide
+        <DesignImageViewer
+          designs={filtered.filter((design) => !design.deleting)}
+          selectedId={preview.id}
+          onSelect={(id) =>
+            setPreview(designs.find((design) => design.id === id) || null)
+          }
+          onClose={() => setPreview(null)}
         >
-          <ImagePreview key={preview.originalPath} design={preview} />
           <DesignUsageList key={preview.id} designId={preview.id} />
-        </Sheet>
+        </DesignImageViewer>
       )}
       {deleteTarget && (
         <Sheet
