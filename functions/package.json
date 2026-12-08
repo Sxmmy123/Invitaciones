@@ -8,7 +8,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "check": "node --check src/index.js && node --check src/analyze.js && node --check src/image.js && node --check src/openai.js && node --check src/generation.js && node --check src/generation-store.js && node --check src/image-edit.js && node --check src/invitation-data.js"
+    "check": "node --check src/index.js && node --check src/analyze.js && node --check src/image.js && node --check src/openai.js && node --check src/generation.js && node --check src/generation-store.js && node --check src/image-edit.js && node --check src/invitation-data.js && node --check src/managed-user-validation.js && node --check src/managed-users.js"
   },
   "dependencies": {
     "firebase-admin": "^14.5.1",

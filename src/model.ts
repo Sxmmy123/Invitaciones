@@ -109,6 +109,7 @@ export interface Profile {
   phone?: string;
   kind?: "client" | "team";
   enabled?: boolean;
+  deleting?: boolean;
   createdAt?: unknown;
 }
 export interface Admin {

@@ -155,6 +155,90 @@ suite("Permisos de pedidos y administradores", () => {
   afterAll(async () => {
     await env?.cleanup();
   });
+  it("los tokens anteriores de una cuenta eliminada no recrean el perfil ni recuperan pedidos", async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, "orders/retained-order"), order());
+      await setDoc(doc(db, "managedUserDeletions/client-a"), {
+        status: "completed",
+      });
+      await deleteDoc(doc(db, "users/client-a"));
+    });
+    const db = env
+      .authenticatedContext("client-a", { email: clientEmail })
+      .firestore();
+    await assertFails(getDoc(doc(db, "orders/retained-order")));
+    await assertFails(
+      setDoc(doc(db, "users/client-a"), {
+        name: details.customerName,
+        email: clientEmail,
+        phone: details.phone,
+        kind: "client",
+        enabled: true,
+        createdAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(setDoc(doc(db, "orders/new-order"), order()));
+  });
+  it("el registro de eliminación es privado y no se puede cambiar desde el navegador", async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "managedUserDeletions/client-a"), {
+        status: "pending",
+      });
+    });
+    for (const uid of ["owner", "client-a"]) {
+      const db = env.authenticatedContext(uid).firestore();
+      await assertFails(getDoc(doc(db, "managedUserDeletions/client-a")));
+      await assertFails(deleteDoc(doc(db, "managedUserDeletions/client-a")));
+      await assertFails(
+        setDoc(doc(db, "managedUserDeletions/another"), {
+          status: "completed",
+        }),
+      );
+    }
+  });
+  it("una membresía antigua no autoriza al administrador que tiene eliminación pendiente", async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "managedUserDeletions/owner"), {
+        status: "pending",
+      });
+    });
+    const db = env.authenticatedContext("owner").firestore();
+    await assertFails(getDocs(collection(db, "orders")));
+    await assertFails(getDocs(collection(db, "users")));
+  });
+  it("no promueve cuentas deshabilitadas, en eliminación ni previamente eliminadas", async () => {
+    const db = env.authenticatedContext("owner").firestore();
+    for (const [uid, changes] of [
+      ["disabled-team", { enabled: false }],
+      ["deleting-team", { deleting: true }],
+      ["deleted-team", {}],
+    ] as const) {
+      const email = uid + "@example.com";
+      await env.withSecurityRulesDisabled(async (context) => {
+        await setDoc(doc(context.firestore(), "users", uid), {
+          name: "Equipo Prueba",
+          email,
+          kind: "team",
+          enabled: true,
+          ...changes,
+        });
+        if (uid === "deleted-team")
+          await setDoc(doc(context.firestore(), "managedUserDeletions", uid), {
+            status: "completed",
+          });
+      });
+      await assertFails(
+        setDoc(doc(db, "admins", uid), {
+          name: "Equipo Prueba",
+          email,
+          role: "admin",
+          createdBy: "owner",
+          createdAt: serverTimestamp(),
+        }),
+      );
+    }
+  });
   it("permite crear y leer el pedido propio después del registro de cliente", async () => {
     const db = env
       .authenticatedContext("client-a", {

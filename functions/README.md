@@ -1,5 +1,21 @@
 # Procesamiento privado de invitaciones
 
+## Administradores y eliminación de usuarios
+
+Callables `createAdministrator` y `deleteManagedUser`, Node.js 22, región `southamerica-east1`, plazo de 120 segundos. No vinculan secretos de OpenAI ni cambian la sesión del navegador. Comprueban que la cuenta de Authentication del solicitante exista y esté habilitada, que su membresía actual en Firestore sea `admin` o `owner` y que no tenga una eliminación pendiente. Los errores públicos no contienen respuestas internas de Authentication.
+
+`createAdministrator({name,email,password})` devuelve `{uid,name,email}`. Exige nombre y apellido de 3 a 100 caracteres, correo normalizado de hasta 254 caracteres y contraseña de 8 a 128 caracteres conservada exactamente, sin recortar espacios. Rechaza propiedades adicionales y el dominio de acceso sintético de clientes. La contraseña sólo se pasa transitoriamente a `Auth.createUser`; nunca se guarda en Firestore, en respuestas, en registros ni en hashes auxiliares.
+
+La creación reserva un UID aleatorio en `administratorCreations/{sha256(email)}` y crea la cuenta inicialmente deshabilitada. Después crea atómicamente el perfil `users/{uid}` de tipo `team` y la membresía `admins/{uid}` de rol `admin`, volviendo a comprobar al solicitante. Sólo entonces habilita la cuenta nueva. Un correo existente devuelve `already-exists`: no se adopta su UID, no se cambia su contraseña y no se le concede acceso silenciosamente. Los acuses de creación o escritura inciertos se reconcilian usando exclusivamente el UID aleatorio reservado, su identidad y fecha de creación. Las operaciones Auth se ejecutan fuera de los callbacks transaccionales que Firestore puede repetir.
+
+Si falla la provisión, se compensa únicamente la cuenta nueva deshabilitada y sus documentos pertenecientes a esa operación. Una cuenta existente, una cuenta ya habilitada, una identidad diferente o un propietario nunca se borran como compensación. Si la limpieza queda interrumpida, el registro conserva el UID y permite un reintento seguro del mismo correo. Las reservas bloquean duplicados durante tres minutos. Una creación anterior cuyo UID fue eliminado completamente mediante el módulo puede repetirse con el mismo correo y un UID nuevo.
+
+`deleteManagedUser({uid})` devuelve `{uid,deleted:true}`. Impide eliminarse a sí mismo y protege cualquier rol `owner`, además del correo principal configurado en la variable privada de backend `PRIMARY_OWNER_EMAIL`. Esa variable tiene valor predeterminado vacío; la protección por rol funciona siempre. Configura el correo real únicamente en el archivo de entorno de proyecto ignorado por Git; el ejemplo público usa una dirección ficticia. Los administradores pueden eliminar clientes y cuentas de equipo; sólo un propietario puede eliminar otra cuenta administradora. El rol se obtiene del servidor, no de la entrada.
+
+La eliminación escribe primero el registro privado permanente `managedUserDeletions/{uid}`, retira la membresía administradora y marca el perfil `enabled:false,deleting:true` en una transacción. Conserva `targetWasAdmin` para exigir autorización de propietario también al reintentar. Después elimina Authentication y exclusivamente el perfil, la membresía y los documentos del subdirectorio `admins/{uid}/editReceipts`, en lotes de 200. Mantiene todos los pedidos, importes, diseños, imágenes, usos e historiales, aunque su autor haya sido eliminado. Los fallos dejan un estado pendiente con acceso retirado y permiten continuar sin confundir `auth/user-not-found` con un error ni borrar un UID recreado con otra fecha de nacimiento.
+
+Las reglas deben negar recrear perfiles, obtener acceso activo y conceder membresía a cualquier UID presente en `managedUserDeletions`, también con estado `completed`. Esto impide que un ID token anterior a la eliminación recupere acceso. No elimines automáticamente esos registros. `administratorCreations` y `managedUserDeletions` sólo se escriben desde el servidor. La cuenta de servicio del runtime necesita permisos administrativos de Authentication y los permisos Firestore correspondientes; su configuración se gestiona durante el despliegue.
+
 ## Tres alternativas de imagen
 
 Callable `generateInvitationAlternatives`, región `southamerica-east1`, Node.js 22. Requiere una sesión cuyo UID exista actualmente en `admins/{uid}`. Entrada:

@@ -7,10 +7,91 @@ process.env.FIREBASE_CONFIG = JSON.stringify({
   projectId: "demo-invita",
   storageBucket: "demo-invita.firebasestorage.app",
 });
-const { analyzeDesign, generateInvitationAlternatives } =
-  await import("../src/index.js");
+const {
+  analyzeDesign,
+  generateInvitationAlternatives,
+  createAdministrator,
+  deleteManagedUser,
+} = await import("../src/index.js");
 const { getFirestore } = await import("firebase-admin/firestore");
 const db = getFirestore();
+const { getAuth } = await import("firebase-admin/auth");
+const authAdmin = getAuth();
+
+test("management callables reject unauthenticated requests and do not bind an API secret", async () => {
+  const authStub = mock.method(authAdmin, "getUser", async () =>
+    assert.fail("must not access Auth"),
+  );
+  const dbStub = mock.method(db, "runTransaction", async () =>
+    assert.fail("must not access Firestore"),
+  );
+  try {
+    for (const callable of [createAdministrator, deleteManagedUser]) {
+      await assert.rejects(callable.run({ data: {} }), {
+        code: "unauthenticated",
+      });
+      assert.equal(callable.__endpoint.timeoutSeconds, 120);
+      assert.equal(
+        callable.__endpoint.secretEnvironmentVariables?.length || 0,
+        0,
+      );
+    }
+  } finally {
+    authStub.mock.restore();
+    dbStub.mock.restore();
+  }
+});
+
+test("management callable verifies current Auth and Firestore membership without leaking provider details", async () => {
+  const authStub = mock.method(authAdmin, "getUser", async (uid) => ({
+    uid,
+    disabled: false,
+    email: "client@example.com",
+  }));
+  const dbStub = mock.method(db, "runTransaction", async (callback) =>
+    callback({
+      get: async () => ({ exists: false }),
+    }),
+  );
+  try {
+    await assert.rejects(
+      createAdministrator.run({
+        auth: { uid: "client" },
+        data: {
+          name: "Persona Nueva",
+          email: "new@example.com",
+          password: "fixture-password",
+        },
+      }),
+      { code: "permission-denied" },
+    );
+    await assert.rejects(
+      deleteManagedUser.run({
+        auth: { uid: "client" },
+        data: { uid: "target" },
+      }),
+      { code: "permission-denied" },
+    );
+  } finally {
+    authStub.mock.restore();
+    dbStub.mock.restore();
+  }
+  const failure = mock.method(authAdmin, "getUser", async () => {
+    throw new Error("private-auth-fixture-password");
+  });
+  try {
+    await assert.rejects(
+      createAdministrator.run({ auth: { uid: "admin" }, data: {} }),
+      (error) => {
+        assert.equal(error.code, "unavailable");
+        assert.doesNotMatch(error.message, /private-auth|fixture-password/);
+        return true;
+      },
+    );
+  } finally {
+    failure.mock.restore();
+  }
+});
 
 const generationInput = {
   orderId: "cliente-uno",

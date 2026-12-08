@@ -2,7 +2,8 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
-    function admin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    function accountDeleted(uid) { return exists(/databases/$(database)/documents/managedUserDeletions/$(uid)); }
+    function admin() { return signedIn() && !accountDeleted(request.auth.uid) && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
     function stringMax(v, n) { return v is string && v.size() <= n; }
     function validFullName(name) {
       return stringMax(name,100) && name.size() >= 3
@@ -60,7 +61,8 @@ service cloud.firestore {
     }
     function validProfile(profile) {
       let kind = profile.get('kind', 'team');
-      return profile.keys().hasOnly(['name','email','phone','kind','enabled','createdAt'])
+      return !accountDeleted(request.auth.uid)
+        && profile.keys().hasOnly(['name','email','phone','kind','enabled','createdAt'])
         && validFullName(profile.name)
         && profile.email is string && profile.email.size() > 0
         && profile.email == request.auth.token.get('email', '')
@@ -74,7 +76,7 @@ service cloud.firestore {
         );
     }
     function activeProfile() {
-      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+      return signedIn() && !accountDeleted(request.auth.uid) && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('enabled', true) != false;
     }
     function validSponsor(s) {
@@ -125,6 +127,7 @@ service cloud.firestore {
       allow get: if signedIn() && (request.auth.uid == uid || admin());
       allow list: if admin();
       allow create: if admin()
+        && !accountDeleted(uid)
         && request.resource.data.keys().hasOnly(['name','email','role','createdAt','createdBy'])
         && request.resource.data.role == 'admin'
         && request.resource.data.createdAt == request.time
@@ -132,6 +135,8 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/users/$(uid))
         && request.resource.data.email is string && request.resource.data.email.size() > 0
         && get(/databases/$(database)/documents/users/$(uid)).data.get('kind', 'team') != 'client'
+        && get(/databases/$(database)/documents/users/$(uid)).data.get('enabled', true) == true
+        && get(/databases/$(database)/documents/users/$(uid)).data.get('deleting', false) == false
         && !reservedClientEmail(request.resource.data.email)
         && request.resource.data.email == get(/databases/$(database)/documents/users/$(uid)).data.email
         && request.resource.data.name == get(/databases/$(database)/documents/users/$(uid)).data.name;

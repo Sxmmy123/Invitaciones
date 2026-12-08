@@ -1,4 +1,5 @@
 import { getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { defineSecret, defineString } from "firebase-functions/params";
@@ -14,6 +15,8 @@ import { detectImage } from "./openai.js";
 import { createGenerateInvitationAlternatives } from "./generation.js";
 import { createGenerationStore } from "./generation-store.js";
 import { editInvitationImages } from "./image-edit.js";
+import { createManagedUserHandlers } from "./managed-users.js";
+import { ManagedUserError } from "./managed-user-validation.js";
 
 const app = getApps()[0] || initializeApp();
 const db = getFirestore(app);
@@ -22,6 +25,47 @@ const model = defineString("OPENAI_VISION_MODEL", { default: "gpt-6.1-sol" });
 const imageModel = defineString("OPENAI_IMAGE_MODEL", {
   default: "gpt-image-2.6-sunburst",
 });
+
+const managedUsers = createManagedUserHandlers({ db, authAdmin: getAuth(app) });
+const managementOptions = {
+  region: "southamerica-east1",
+  timeoutSeconds: 120,
+  memory: "256MiB",
+  minInstances: 0,
+  maxInstances: 2,
+  concurrency: 4,
+  cors: [
+    "https://sxmmy123.github.io",
+    "https://invitacion-data.web.app",
+    "https://invitacion-data.firebaseapp.com",
+    /^http:\/\/localhost(?::\d+)?$/,
+  ],
+};
+
+function managementCallable(handler) {
+  return async (request) => {
+    try {
+      return await handler(request);
+    } catch (error) {
+      if (error instanceof ManagedUserError)
+        throw new HttpsError(error.code, error.message);
+      // Auth responses and transient passwords never enter public errors or logs.
+      throw new HttpsError(
+        "unavailable",
+        "No se pudo completar la gestión del usuario. Revisa la lista y vuelve a intentar.",
+      );
+    }
+  };
+}
+
+export const createAdministrator = onCall(
+  managementOptions,
+  managementCallable(managedUsers.createAdministrator),
+);
+export const deleteManagedUser = onCall(
+  managementOptions,
+  managementCallable(managedUsers.deleteManagedUser),
+);
 
 async function downloadOriginal(path) {
   const bucket = getStorage(app).bucket();
