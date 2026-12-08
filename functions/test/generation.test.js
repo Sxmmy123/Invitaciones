@@ -192,6 +192,59 @@ test("invitation projection keeps exact time and accents while excluding contact
   );
 });
 
+test("image generation resolves same-place reception live without sending retained other-place details", () => {
+  const data = {
+    ...details,
+    receptionSamePlace: true,
+    receptionVenue: "OLD-PRIVATE-VENUE",
+    receptionAddress: "OLD-PRIVATE-ADDRESS",
+  };
+  const projected = invitationImageData(data);
+  assert.equal(projected.receptionSamePlace, true);
+  assert.equal(projected.receptionVenue, details.venue);
+  assert.equal(projected.receptionAddress, details.address);
+  assert.equal(
+    invitationImageData({ ...data, venue: "Nuevo Teatro" }).receptionVenue,
+    "Nuevo Teatro",
+  );
+  const prompt = buildInvitationEditPrompt(data);
+  assert.doesNotMatch(prompt, /OLD-PRIVATE-VENUE|OLD-PRIVATE-ADDRESS/);
+  assert.match(prompt, /un solo bloque de datos generales/);
+  assert.match(prompt, /no inventes otra fecha, otra hora/);
+  assert.doesNotThrow(() =>
+    assertCurrentOrder(
+      {
+        ...order,
+        details: { ...data, receptionVenue: "", receptionAddress: "" },
+      },
+      input,
+    ),
+  );
+});
+
+test("generation retains explicit other-place legacy data and resolves only safe exact same-place legacy references", () => {
+  const legacy = invitationImageData({
+    ...details,
+    receptionVenue: "En el mismo establecimiento",
+    receptionAddress: "",
+  });
+  assert.equal(legacy.receptionSamePlace, true);
+  assert.equal(legacy.receptionVenue, details.venue);
+  assert.equal(legacy.receptionAddress, details.address);
+  const other = invitationImageData(details);
+  assert.equal(other.receptionSamePlace, false);
+  assert.equal(other.receptionVenue, details.receptionVenue);
+  assert.equal(other.receptionAddress, details.receptionAddress);
+  const disabled = invitationImageData({
+    ...details,
+    reception: false,
+    receptionSamePlace: true,
+  });
+  assert.equal(disabled.receptionSamePlace, false);
+  assert.equal(disabled.receptionVenue, "");
+  assert.equal(disabled.receptionAddress, "");
+});
+
 test("paid operations are blocked until all required fields are complete and snapshots match", () => {
   assert.doesNotThrow(() => assertCurrentOrder(order, input));
   for (const changed of [

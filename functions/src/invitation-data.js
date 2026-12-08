@@ -1,3 +1,5 @@
+import { resolveReception } from "./reception-data.js";
+
 const text = (value, min, max) =>
   typeof value === "string" &&
   value.trim().length >= min &&
@@ -42,15 +44,15 @@ export function missingInvitationFields(details) {
     text(data.graduate, 3, 160),
   );
   check("school", "Unidad educativa", text(data.school, 2, 160));
-  check("eventDate", "Fecha del acto", realDate(data.eventDate));
+  check("eventDate", "Fecha", realDate(data.eventDate));
   check(
     "eventTime",
-    "Hora del acto",
+    "Hora",
     typeof data.eventTime === "string" &&
       /^([01]\d|2[0-3]):[0-5]\d$/.test(data.eventTime),
   );
-  check("venue", "Lugar del acto", text(data.venue, 2, 160));
-  check("address", "Dirección del acto", text(data.address, 3, 300));
+  check("venue", "Lugar", text(data.venue, 2, 160));
+  check("address", "Dirección", text(data.address, 3, 300));
   check("city", "Ciudad", text(data.city, 2, 100));
   check(
     "year",
@@ -65,7 +67,14 @@ export function missingInvitationFields(details) {
       data.quantity <= 10000,
   );
   check("reception", "Recepción", typeof data.reception === "boolean");
-  if (data.reception === true) {
+  if (data.receptionSamePlace !== undefined)
+    check(
+      "receptionSamePlace",
+      "Lugar de la recepción",
+      typeof data.receptionSamePlace === "boolean",
+    );
+  const reception = resolveReception(data);
+  if (reception.enabled && !reception.samePlace) {
     check(
       "receptionVenue",
       "Lugar de la recepción",

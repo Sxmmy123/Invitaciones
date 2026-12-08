@@ -64,6 +64,59 @@ describe("datos para los diseños", () => {
       receptionAddress: "",
     });
   });
+  it("resuelve la recepción contra el lugar principal actual, sin usar copias antiguas", () => {
+    const samePlaceOrder = {
+      ...order,
+      details: {
+        ...order.details,
+        reception: true,
+        receptionSamePlace: true,
+        venue: "Teatro nuevo",
+        address: "Calle nueva 123",
+        receptionVenue: "Copia antigua",
+        receptionAddress: "Dirección antigua",
+      },
+    };
+    expect(orderDesignValues(samePlaceOrder)).toMatchObject({
+      receptionVenue: "Teatro nuevo",
+      receptionAddress: "Calle nueva 123",
+    });
+    samePlaceOrder.details.venue = "Otro teatro";
+    expect(
+      resolveRegionText(
+        { ...newTextRegion(), field: "receptionVenue" },
+        samePlaceOrder,
+      ),
+    ).toBe("Otro teatro");
+    expect(
+      orderDesignValues({
+        ...samePlaceOrder,
+        details: { ...samePlaceOrder.details, receptionSamePlace: false },
+      }),
+    ).toMatchObject({
+      receptionVenue: "Copia antigua",
+      receptionAddress: "Dirección antigua",
+    });
+  });
+  it("trata la frase antigua de mismo lugar como una referencia y no como texto a imprimir", () => {
+    const { receptionSamePlace: _unused, ...legacy } = order.details;
+    expect(
+      orderDesignValues({
+        ...order,
+        details: {
+          ...legacy,
+          venue: "Salón principal",
+          address: "Av. Central 123",
+          reception: true,
+          receptionVenue: "En el mismo establecimiento",
+          receptionAddress: "",
+        },
+      }),
+    ).toMatchObject({
+      receptionVenue: "Salón principal",
+      receptionAddress: "Av. Central 123",
+    });
+  });
   it("rechaza campos desconocidos y zonas fuera de la imagen", () => {
     const region = newTextRegion();
     expect(

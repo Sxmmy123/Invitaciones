@@ -18,6 +18,7 @@ import { money, statusLabels, totals, type Order } from "./model";
 import { Empty, Loading, Sheet } from "./ui";
 import "./admin-orders.css";
 import InvitationForm from "./InvitationForm";
+import { resolveReception } from "../functions/src/reception-data.js";
 
 function deliveryLabel(value?: string) {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -361,6 +362,7 @@ function OrderDetails({
     [error, setError] = useState("");
   const [editParams, setEditParams] = useSearchParams();
   const editing = adminView && editParams.get("editar") === "1";
+  const reception = resolveReception(o.details);
   function editDetails(open: boolean) {
     const params = new URLSearchParams(editParams);
     params.set("pedido", o.id);
@@ -462,7 +464,7 @@ function OrderDetails({
         <dd>
           {o.details.eventDate} · {o.details.eventTime}
         </dd>
-        <dt>Lugar del acto</dt>
+        <dt>Lugar</dt>
         <dd>{o.details.venue}</dd>
         <dt>Dirección</dt>
         <dd>
@@ -482,19 +484,25 @@ function OrderDetails({
             </small>
           )}
         </dd>
-        {o.details.reception && (
+        {reception.enabled && (
           <>
             <dt>Recepción</dt>
-            <dd>{o.details.receptionVenue}</dd>
-            <dt>Dirección recepción</dt>
             <dd>
-              {o.details.receptionAddress || "—"}
-              {!o.details.receptionAddress.trim() && (
-                <small className="detail-pending">
-                  Pendiente: falta completar la dirección.
-                </small>
-              )}
+              {reception.samePlace ? "En el mismo lugar" : reception.venue}
             </dd>
+            {!reception.samePlace && (
+              <>
+                <dt>Dirección de la recepción</dt>
+                <dd>
+                  {reception.address || "—"}
+                  {!reception.address && (
+                    <small className="detail-pending">
+                      Pendiente: falta completar la dirección.
+                    </small>
+                  )}
+                </dd>
+              </>
+            )}
           </>
         )}
         {o.details.sponsors.map((s, i) => (

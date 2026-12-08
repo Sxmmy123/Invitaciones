@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { resolveReception } from "../functions/src/reception-data.js";
 
 const text = (max = 160) =>
   z.string().trim().max(max, "El texto es demasiado largo.");
@@ -18,9 +19,10 @@ export const invitationSchema = z
     school: text().min(2, "Escribe la unidad educativa."),
     eventDate: text(10).min(10, "Selecciona la fecha."),
     eventTime: text(5).min(5, "Selecciona la hora."),
-    venue: text().min(2, "Escribe el lugar del acto."),
-    address: text(300).min(3, "Escribe la dirección del acto."),
+    venue: text().min(2, "Escribe el lugar."),
+    address: text(300).min(3, "Escribe la dirección."),
     reception: z.boolean(),
+    receptionSamePlace: z.boolean().optional(),
     receptionVenue: text(),
     receptionAddress: text(300),
     sponsors: z
@@ -41,13 +43,14 @@ export const invitationSchema = z
     notes: text(1500),
   })
   .superRefine((v, ctx) => {
-    if (v.reception && !v.receptionVenue.trim())
+    const reception = resolveReception(v);
+    if (reception.enabled && !reception.samePlace && !reception.venue)
       ctx.addIssue({
         code: "custom",
         path: ["receptionVenue"],
         message: "Escribe el lugar de la recepción.",
       });
-    if (v.reception && !v.receptionAddress.trim())
+    if (reception.enabled && !reception.samePlace && !reception.address)
       ctx.addIssue({
         code: "custom",
         path: ["receptionAddress"],
@@ -67,6 +70,7 @@ export const emptyInvitation: Invitation = {
   venue: "",
   address: "",
   reception: false,
+  receptionSamePlace: true,
   receptionVenue: "",
   receptionAddress: "",
   sponsors: [],

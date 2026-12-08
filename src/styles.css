@@ -1161,6 +1161,76 @@ a.disabled {
 .reception-fields {
   margin-top: 22px;
 }
+.reception-place-options {
+  border: 0;
+  padding: 0;
+  margin: 22px 0 16px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.reception-place-options legend {
+  padding: 0;
+  margin-bottom: 12px;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+.reception-place-card {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 64px;
+  padding: 14px;
+  border: 1.8px solid #c3d0db;
+  border-radius: 9px;
+  background: #fff;
+  cursor: pointer;
+}
+.reception-place-card.selected {
+  border-color: #244b66;
+  background: #edf4f8;
+}
+.form-workspace .reception-place-card > input {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  accent-color: #244b66;
+  box-shadow: none;
+}
+.reception-place-card:has(input:focus-visible) {
+  outline: 3px solid #94b5cd;
+  outline-offset: 3px;
+}
+.reception-place-card > span {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.reception-place-summary {
+  border-left: 3px solid #b6cbd9;
+  padding: 2px 0 2px 16px;
+  color: #405c70;
+  font-size: 0.875rem;
+  line-height: 1.7;
+}
+.reception-place-summary p {
+  margin: 0;
+}
+.reception-place-summary dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin-top: 10px;
+}
+.reception-place-summary dt {
+  font-weight: 650;
+}
+.reception-place-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .sponsors {
   display: grid;
   gap: 18px;

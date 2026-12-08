@@ -1188,6 +1188,7 @@ suite("Permisos de pedidos y administradores", () => {
       address: "",
       city: "",
       reception: true,
+      receptionSamePlace: false,
       receptionVenue: "Salón de recepción",
       receptionAddress: "",
       sponsors: Array.from({ length: 7 }, () => ({
@@ -1266,7 +1267,12 @@ suite("Permisos de pedidos y administradores", () => {
       { quantity: 0 },
       { address: "x" },
       { city: "x" },
-      { reception: true, receptionVenue: "", receptionAddress: "" },
+      {
+        reception: true,
+        receptionSamePlace: false,
+        receptionVenue: "",
+        receptionAddress: "",
+      },
       { sponsors: [{ type: "Torta", name: "" }] },
     ]) {
       const revised = { ...clientEdit().details, ...invalid };
@@ -1291,7 +1297,12 @@ suite("Permisos de pedidos y administradores", () => {
     for (const invalid of [
       { address: "" },
       { city: "" },
-      { reception: true, receptionVenue: "Salón", receptionAddress: "" },
+      {
+        reception: true,
+        receptionSamePlace: false,
+        receptionVenue: "Salón",
+        receptionAddress: "",
+      },
       { eventDate: "2027-02-29" },
       { eventTime: "24:00" },
     ])
@@ -1301,6 +1312,97 @@ suite("Permisos de pedidos y administradores", () => {
           details: { ...details, ...invalid },
         }),
       );
+  });
+  it("acepta recepción opcional o en el mismo lugar sin pedir ubicación duplicada", async () => {
+    const db = env.authenticatedContext("client-a").firestore();
+    for (const reception of [false, true]) {
+      await assertSucceeds(
+        setDoc(doc(db, "orders/same-place-" + reception), {
+          ...order(),
+          details: {
+            ...details,
+            reception,
+            receptionSamePlace: true,
+            receptionVenue: "",
+            receptionAddress: "",
+          },
+        }),
+      );
+    }
+    await assertFails(
+      setDoc(doc(db, "orders/missing-main-location"), {
+        ...order(),
+        details: {
+          ...details,
+          reception: true,
+          receptionSamePlace: true,
+          address: "",
+        },
+      }),
+    );
+  });
+  it("requiere ubicación para otra recepción y valida el indicador booleano", async () => {
+    const db = env.authenticatedContext("client-a").firestore();
+    for (const receptionSamePlace of ["true", 1, null])
+      await assertFails(
+        setDoc(doc(db, "orders/invalid-reception-mode"), {
+          ...order(),
+          details: { ...details, receptionSamePlace },
+        }),
+      );
+    const other = {
+      ...details,
+      reception: true,
+      receptionSamePlace: false,
+      receptionVenue: "Otro salón",
+      receptionAddress: "Calle Dos 123",
+      sponsors: Array.from({ length: 7 }, () => ({
+        type: "Torta",
+        name: "Padrino Prueba",
+      })),
+    };
+    await assertSucceeds(
+      setDoc(doc(db, "orders/other-place"), { ...order(), details: other }),
+    );
+    for (const invalid of [{ receptionVenue: "" }, { receptionAddress: "" }])
+      await assertFails(
+        setDoc(doc(db, "orders/other-place-invalid"), {
+          ...order(),
+          details: { ...other, ...invalid },
+        }),
+      );
+  });
+  it("conserva recepciones antiguas e identifica solo frases inequívocas de mismo lugar", async () => {
+    const db = env.authenticatedContext("client-a").firestore();
+    const legacy = {
+      ...details,
+      reception: true,
+      receptionVenue: "En el mismo establecimiento",
+      receptionAddress: "",
+    };
+    delete legacy.receptionSamePlace;
+    for (const [index, receptionVenue] of [
+      "En el mismo establecimiento",
+      "EN EL MISMO LUGAR",
+    ].entries())
+      await assertSucceeds(
+        setDoc(doc(db, "orders/legacy-same-" + index), {
+          ...order(),
+          details: { ...legacy, receptionVenue },
+        }),
+      );
+    await assertFails(
+      setDoc(doc(db, "orders/legacy-other-missing"), {
+        ...order(),
+        details: { ...legacy, receptionVenue: "Salón diferente" },
+      }),
+    );
+    await assertFails(
+      setDoc(doc(db, "orders/explicit-other-missing"), {
+        ...order(),
+        details: { ...legacy, receptionSamePlace: false },
+      }),
+    );
   });
   it("reserva las generaciones al backend y permite leerlas solo a administradores", async () => {
     await env.withSecurityRulesDisabled(async (context) => {

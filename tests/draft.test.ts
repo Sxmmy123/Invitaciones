@@ -9,6 +9,9 @@ import {
 } from "../src/draft";
 import { emptyInvitation } from "../src/model";
 
+const legacyEmpty = { ...emptyInvitation };
+delete legacyEmpty.receptionSamePlace;
+
 function memoryStorage(entries = new Map<string, string>()): DraftStorage {
   return {
     getItem: (key) => entries.get(key) ?? null,
@@ -121,7 +124,7 @@ describe("Borrador privado de la invitación", () => {
       mode: "full",
       baseRevision: null,
       data: {
-        ...emptyInvitation,
+        ...legacyEmpty,
         graduate: "Ana",
         sponsors: [
           { type: "Música", name: "" },
@@ -131,6 +134,32 @@ describe("Borrador privado de la invitación", () => {
     });
     saveDraft("cliente", emptyInvitation, -4, storage);
     expect(loadDraft("cliente", storage)?.step).toBe(0);
+  });
+
+  it("conserva la preferencia de recepción y no cambia borradores antiguos al abrirlos", () => {
+    const storage = memoryStorage();
+    for (const samePlace of [true, false]) {
+      const data = {
+        ...emptyInvitation,
+        reception: true,
+        receptionSamePlace: samePlace,
+      };
+      saveDraft("cliente", data, 1, storage);
+      expect(loadDraft("cliente", storage)?.data).toEqual(data);
+    }
+    const legacy = {
+      ...legacyEmpty,
+      reception: true,
+      receptionVenue: "Salón anterior",
+    };
+    storage.setItem(
+      "invita-draft-cliente",
+      JSON.stringify({ version: 1, data: legacy, baseRevision: 3 }),
+    );
+    const restored = loadDraft("cliente", storage)!;
+    expect(restored.data).toStrictEqual(legacy);
+    expect(Object.hasOwn(restored.data, "receptionSamePlace")).toBe(false);
+    expect(restored.baseRevision).toBe(3);
   });
 
   it("recupera la vista elegida por usuario y pedido sin perder el paso", () => {

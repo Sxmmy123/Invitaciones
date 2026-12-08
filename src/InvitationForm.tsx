@@ -45,21 +45,29 @@ import {
   type DraftMode,
 } from "./draft";
 import { Loading, Onboarding } from "./ui";
+import { resolveReception } from "../functions/src/reception-data.js";
 
 const steps = [
   { name: "Datos personales", short: "Personal", icon: Users },
-  { name: "Acto de graduación", short: "Acto", icon: GraduationCap },
+  { name: "Lugar y fecha", short: "Evento", icon: GraduationCap },
   { name: "Recepción y padrinos", short: "Detalles", icon: Flower2 },
   { name: "Cantidad e indicaciones", short: "Cantidad", icon: ClipboardList },
 ];
 const stepFields: FieldPath<Invitation>[][] = [
   ["customerName", "phone", "graduate", "father", "mother"],
   ["school", "eventDate", "eventTime", "venue", "address", "city", "year"],
-  ["reception", "receptionVenue", "receptionAddress", "sponsors"],
+  [
+    "reception",
+    "receptionSamePlace",
+    "receptionVenue",
+    "receptionAddress",
+    "sponsors",
+  ],
   ["quantity", "notes"],
 ];
 
 function copyInvitation(data: Invitation): Invitation {
+  // Preserve an absent legacy flag; loading a form must not change its data.
   return {
     ...data,
     sponsors: data.sponsors.map((sponsor) => ({ ...sponsor })),
@@ -74,7 +82,10 @@ function sameInvitation(left: Invitation, right: Invitation) {
             sponsor.type === right.sponsors[index].type &&
             sponsor.name === right.sponsors[index].name,
         )
-      : Object.is(left[key], right[key]),
+      : key === "receptionSamePlace"
+        ? resolveReception({ ...left, reception: true }).samePlace ===
+          resolveReception({ ...right, reception: true }).samePlace
+        : Object.is(left[key], right[key]),
   );
 }
 
@@ -202,7 +213,16 @@ export default function InvitationForm({
     formState: { errors },
   } = form;
   const values = watch();
+  const reception = resolveReception(values);
   const sponsors = useFieldArray({ control, name: "sponsors" });
+
+  function chooseReceptionPlace(samePlace: boolean) {
+    setValue("receptionSamePlace", samePlace, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+    if (samePlace) form.clearErrors(["receptionVenue", "receptionAddress"]);
+  }
 
   useEffect(() => {
     if (!submitted) return;
@@ -236,6 +256,21 @@ export default function InvitationForm({
   useEffect(() => {
     const observeChange = () => {
       const current = form.getValues();
+      // An old order may describe the shared place with text instead of a flag.
+      // Keep that intent when a person changes the general location, even if
+      // the retained reception address no longer matches the new address.
+      if (
+        !suppressChanges.current &&
+        !conflict.current &&
+        current.receptionSamePlace === undefined &&
+        (current.venue !== previousValues.current.venue ||
+          current.address !== previousValues.current.address) &&
+        resolveReception({ ...previousValues.current, reception: true })
+          .samePlace
+      ) {
+        setValue("receptionSamePlace", true, { shouldDirty: true });
+        return;
+      }
       if (
         suppressChanges.current ||
         conflict.current ||
@@ -415,7 +450,10 @@ export default function InvitationForm({
     } else void handleSubmit(submit, invalid)(event);
   }
   const field = (
-    name: keyof Omit<Invitation, "sponsors" | "reception">,
+    name: keyof Omit<
+      Invitation,
+      "sponsors" | "reception" | "receptionSamePlace"
+    >,
     label: string,
     placeholder?: string,
     type = "text",
@@ -529,19 +567,12 @@ export default function InvitationForm({
             false,
             "span-2",
           )}
-          {field("eventDate", "Fecha del acto", undefined, "date")}
-          {field("eventTime", "Hora del acto", undefined, "time")}
-          {field(
-            "venue",
-            "Lugar del acto",
-            "Nombre del lugar",
-            "text",
-            false,
-            "span-2",
-          )}
+          {field("eventDate", "Fecha", undefined, "date")}
+          {field("eventTime", "Hora", undefined, "time")}
+          {field("venue", "Lugar", "Nombre del lugar", "text", false, "span-2")}
           {field(
             "address",
-            "Dirección del acto",
+            "Dirección",
             "Avenida, calle y número",
             "text",
             false,
@@ -557,36 +588,108 @@ export default function InvitationForm({
           <label className="toggle-card" htmlFor="invita-reception">
             <span>
               <strong>Incluir recepción</strong>
-              <small>
-                Activa esta opción si habrá una recepción después del acto.
-              </small>
+              <small>Actívala solo si deseas indicar una recepción.</small>
             </span>
             <input
               id="invita-reception"
               type="checkbox"
               className="switch"
-              {...register("reception")}
+              {...register("reception", {
+                onChange: (event) => {
+                  const current = form.getValues();
+                  if (
+                    event.target.checked &&
+                    current.receptionSamePlace === undefined &&
+                    !current.receptionVenue.trim() &&
+                    !current.receptionAddress.trim()
+                  ) {
+                    setValue("receptionSamePlace", true, { shouldDirty: true });
+                  }
+                  if (
+                    !event.target.checked ||
+                    resolveReception(form.getValues()).samePlace
+                  )
+                    form.clearErrors(["receptionVenue", "receptionAddress"]);
+                },
+              })}
             />
           </label>
           {values.reception && (
-            <div className="form-grid reception-fields">
-              {field(
-                "receptionVenue",
-                "Lugar de la recepción",
-                "Nombre del salón",
-                "text",
-                false,
-                "span-2",
+            <>
+              <fieldset className="reception-place-options">
+                <legend>¿Dónde será la recepción?</legend>
+                <label
+                  className={
+                    "reception-place-card" +
+                    (reception.samePlace ? " selected" : "")
+                  }
+                >
+                  <input
+                    type="radio"
+                    name="receptionSamePlace"
+                    value="same"
+                    checked={reception.samePlace}
+                    onChange={() => chooseReceptionPlace(true)}
+                  />
+                  <span>En el mismo lugar</span>
+                </label>
+                <label
+                  className={
+                    "reception-place-card" +
+                    (!reception.samePlace ? " selected" : "")
+                  }
+                >
+                  <input
+                    type="radio"
+                    name="receptionSamePlace"
+                    value="other"
+                    checked={!reception.samePlace}
+                    onChange={() => chooseReceptionPlace(false)}
+                  />
+                  <span>En otro lugar</span>
+                </label>
+              </fieldset>
+              {reception.samePlace ? (
+                <div className="reception-place-summary">
+                  <p>La recepción será en el mismo lugar de la graduación.</p>
+                  {(reception.venue || reception.address) && (
+                    <dl>
+                      {reception.venue && (
+                        <>
+                          <dt>Lugar</dt>
+                          <dd>{reception.venue}</dd>
+                        </>
+                      )}
+                      {reception.address && (
+                        <>
+                          <dt>Dirección</dt>
+                          <dd>{reception.address}</dd>
+                        </>
+                      )}
+                    </dl>
+                  )}
+                </div>
+              ) : (
+                <div className="form-grid reception-fields">
+                  {field(
+                    "receptionVenue",
+                    "Lugar de la recepción",
+                    "Nombre del salón",
+                    "text",
+                    false,
+                    "span-2",
+                  )}
+                  {field(
+                    "receptionAddress",
+                    "Dirección de la recepción",
+                    "Dirección completa",
+                    "text",
+                    false,
+                    "span-2",
+                  )}
+                </div>
               )}
-              {field(
-                "receptionAddress",
-                "Dirección de la recepción",
-                "Dirección completa",
-                "text",
-                false,
-                "span-2",
-              )}
-            </div>
+            </>
           )}
           <div className="form-divider">
             <span>

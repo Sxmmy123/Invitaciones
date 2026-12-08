@@ -37,9 +37,58 @@ describe("Formulario y cuentas del pedido", () => {
       invitationSchema.safeParse({
         ...valid,
         reception: true,
+        receptionSamePlace: false,
         receptionVenue: "Salón",
       }).success,
     ).toBe(false));
+  it("usa el lugar principal para la recepción sin pedirlo otra vez", () => {
+    const details = { ...valid, reception: true, receptionSamePlace: true };
+    expect(invitationSchema.safeParse(details).success).toBe(true);
+    expect(
+      invitationSchema.safeParse({ ...details, address: "" }).success,
+    ).toBe(false);
+    expect(
+      invitationSchema.safeParse({
+        ...details,
+        receptionSamePlace: false,
+        receptionVenue: "Salón",
+        receptionAddress: "Otra avenida 123",
+      }).success,
+    ).toBe(true);
+  });
+  it("conserva el significado de recepciones antiguas sin añadirles una preferencia", () => {
+    const { receptionSamePlace: _unused, ...legacy } = valid;
+    const samePlace = invitationSchema.parse({
+      ...legacy,
+      reception: true,
+      receptionVenue: "En el mismo establecimiento",
+      receptionAddress: "",
+    });
+    expect(Object.hasOwn(samePlace, "receptionSamePlace")).toBe(false);
+    expect(
+      invitationSchema.safeParse({
+        ...legacy,
+        reception: true,
+        receptionVenue: "Salón diferente",
+        receptionAddress: "",
+      }).success,
+    ).toBe(false);
+  });
+  it("ignora la ubicación de una recepción desactivada y valida el tipo de la preferencia", () => {
+    expect(
+      invitationSchema.safeParse({
+        ...valid,
+        reception: false,
+        receptionSamePlace: false,
+      }).success,
+    ).toBe(true);
+    expect(
+      invitationSchema.safeParse({
+        ...valid,
+        receptionSamePlace: "sí",
+      }).success,
+    ).toBe(false);
+  });
   it("rechaza cantidades negativas o decimales", () => {
     expect(invitationSchema.safeParse({ ...valid, quantity: -3 }).success).toBe(
       false,

@@ -27,6 +27,68 @@ const fields = (data) =>
 test("complete invitations need no parents, reception or sponsors", () => {
   assert.deepEqual(missingInvitationFields(complete()), []);
 });
+
+test("same-place reception needs only general venue/address and reports general location errors once", () => {
+  const data = { ...complete(), reception: true, receptionSamePlace: true };
+  assert.deepEqual(missingInvitationFields(data), []);
+  assert.deepEqual(fields({ ...data, venue: "", address: "" }), [
+    "venue",
+    "address",
+  ]);
+  assert.deepEqual(
+    missingInvitationFields({
+      ...data,
+      eventDate: "",
+      eventTime: "",
+      venue: "",
+      address: "",
+    }).map(({ label }) => label),
+    ["Fecha", "Hora", "Lugar", "Dirección"],
+  );
+});
+
+test("disabled reception ignores retained locations, while other-place mode requires both own fields", () => {
+  assert.deepEqual(
+    missingInvitationFields({
+      ...complete(),
+      reception: false,
+      receptionSamePlace: false,
+    }),
+    [],
+  );
+  assert.deepEqual(
+    fields({ ...complete(), reception: true, receptionSamePlace: false }),
+    ["receptionVenue", "receptionAddress"],
+  );
+  assert.deepEqual(
+    fields({ ...complete(), reception: true, receptionSamePlace: "true" }),
+    ["receptionSamePlace", "receptionVenue", "receptionAddress"],
+  );
+});
+
+test("legacy same-place text is accepted safely but differing reception addresses remain explicit", () => {
+  assert.deepEqual(
+    missingInvitationFields({
+      ...complete(),
+      reception: true,
+      receptionVenue: "En el mismo establecimiento",
+    }),
+    [],
+  );
+  assert.deepEqual(
+    missingInvitationFields({
+      ...complete(),
+      reception: true,
+      receptionVenue: "En el mismo lugar",
+      receptionAddress: "Calle Flores 9",
+    }),
+    [],
+  );
+  assert.deepEqual(
+    fields({ ...complete(), reception: true, receptionVenue: "Salón Jardín" }),
+    ["receptionAddress"],
+  );
+});
 test("real calendar dates and 24 hour times are required", () => {
   for (const eventDate of [
     "2027-02-29",

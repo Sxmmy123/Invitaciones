@@ -60,6 +60,7 @@ const details = () => ({
   address: "",
   city: "",
   reception: true,
+  receptionSamePlace: false,
   receptionVenue: "Salón",
   receptionAddress: "",
 });
@@ -72,6 +73,22 @@ beforeEach(() => {
   mock.order = { clientRevision: 2, ownerId: "client-one", depositCents: 500 };
 });
 describe("Corrección de datos por administración", () => {
+  it("acepta recepción en el mismo lugar sin campos duplicados y mantiene pendientes generales", () => {
+    expect(
+      adminInvitationSchema.safeParse({
+        ...details(),
+        receptionSamePlace: true,
+        receptionVenue: "",
+        receptionAddress: "",
+      }).success,
+    ).toBe(true);
+    expect(
+      adminInvitationSchema.safeParse({
+        ...details(),
+        receptionSamePlace: "sí",
+      }).success,
+    ).toBe(false);
+  });
   it("permite pendientes vacíos pero exige datos válidos y una recepción con lugar", () => {
     expect(adminInvitationSchema.safeParse(details()).success).toBe(true);
     for (const invalid of [

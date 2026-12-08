@@ -40,6 +40,11 @@ function normalizeData(value: Record<string, unknown>): Invitation {
     if (typeof value[field] === "string") data[field] = value[field];
   }
   if (typeof value.reception === "boolean") data.reception = value.reception;
+  // Preserve legacy absence: applying today's default would change an old
+  // reception's meaning and make an untouched draft appear edited.
+  if (typeof value.receptionSamePlace === "boolean")
+    data.receptionSamePlace = value.receptionSamePlace;
+  else delete data.receptionSamePlace;
   for (const field of ["quantity", "year"] as const) {
     if (typeof value[field] === "number" && Number.isFinite(value[field])) {
       data[field] = value[field];

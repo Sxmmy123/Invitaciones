@@ -4,6 +4,7 @@ import { Download, GraduationCap, Mail, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Invitation } from "./model";
 import { useRegisterSW } from "virtual:pwa-register/react";
+import { resolveReception } from "../functions/src/reception-data.js";
 
 export function Brand() {
   return (
@@ -84,6 +85,7 @@ export function InvitationPaper({
   small?: boolean;
 }) {
   const date = data.eventDate ? new Date(data.eventDate + "T12:00:00") : null;
+  const reception = resolveReception(data);
   return (
     <div className={"invitation-paper " + (small ? "paper-small" : "")}>
       <div className="paper-inner">
@@ -121,6 +123,18 @@ export function InvitationPaper({
         <p className="paper-address">
           {data.address || "Tu historia está por comenzar"}
         </p>
+        {reception.enabled && (
+          <p className="paper-address">
+            Recepción:{" "}
+            {reception.samePlace ? "En el mismo lugar" : reception.venue}
+            {!reception.samePlace && reception.address && (
+              <>
+                <br />
+                {reception.address}
+              </>
+            )}
+          </p>
+        )}
         <p className="paper-footer">Agradecemos su gentil concurrencia</p>
         <span className="paper-flower">✧</span>
       </div>
@@ -150,7 +164,7 @@ export function Onboarding({
             </p>
           </li>
           <li>
-            <strong>Acto de graduación</strong>
+            <strong>Fecha, hora y lugar</strong>
             <p>
               Completa la unidad educativa, fecha, hora, lugar y dirección.
               Ejemplo: Teatro Municipal, Av. Central 123, a las 18:00.
@@ -159,9 +173,9 @@ export function Onboarding({
           <li>
             <strong>Datos opcionales</strong>
             <p>
-              Los padres son opcionales. Si hay recepción, indica lugar y
-              dirección. Añade solo los padrinos necesarios, hasta 7, con su
-              tipo y nombre completo.
+              Los padres son opcionales. Si hay recepción, elige si será en el
+              mismo lugar o indica otro lugar y su dirección. Añade solo los
+              padrinos necesarios, hasta 7, con su tipo y nombre completo.
             </p>
           </li>
           <li>

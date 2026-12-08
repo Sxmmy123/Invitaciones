@@ -1,18 +1,19 @@
 import { z } from "zod";
 import type { Order } from "./model";
+import { resolveReception } from "../functions/src/reception-data.js";
 
 export const designFields = [
   ["graduate", "Graduado/a"],
   ["father", "Padre"],
   ["mother", "Madre"],
   ["school", "Unidad educativa"],
-  ["eventDate", "Fecha del acto"],
-  ["eventDay", "Día del acto"],
-  ["eventMonth", "Mes del acto"],
-  ["eventYear", "Año del acto"],
-  ["eventTime", "Hora del acto"],
-  ["venue", "Lugar del acto"],
-  ["address", "Dirección del acto"],
+  ["eventDate", "Fecha"],
+  ["eventDay", "Día"],
+  ["eventMonth", "Mes"],
+  ["eventYear", "Año"],
+  ["eventTime", "Hora"],
+  ["venue", "Lugar"],
+  ["address", "Dirección"],
   ["receptionVenue", "Lugar de recepción"],
   ["receptionAddress", "Dirección de recepción"],
   ["city", "Ciudad"],
@@ -88,6 +89,7 @@ export interface DesignUsage {
 
 export function orderDesignValues(order: Order): Record<string, string> {
   const d = order.details;
+  const reception = resolveReception(d);
   const [year, month, day] = d.eventDate.split("-");
   const months = [
     "enero",
@@ -118,8 +120,8 @@ export function orderDesignValues(order: Order): Record<string, string> {
     eventTime: d.eventTime,
     venue: d.venue,
     address: d.address,
-    receptionVenue: d.reception ? d.receptionVenue : "",
-    receptionAddress: d.reception ? d.receptionAddress : "",
+    receptionVenue: reception.venue,
+    receptionAddress: reception.address,
     city: d.city,
     year: String(d.year),
     customerName: order.customerName,

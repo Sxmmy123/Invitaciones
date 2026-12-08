@@ -18,6 +18,8 @@ Las reglas deben negar recrear perfiles, obtener acceso activo y conceder membre
 
 ## Tres alternativas de imagen
 
+Los datos de celebración usan una sola Fecha, Hora, Lugar y Dirección generales. La recepción es opcional: `receptionSamePlace:true` referencia en vivo el lugar y dirección generales; `false` conserva sus campos propios para otro lugar. El helper puro compartido `resolveReception(details)` devuelve `{enabled,samePlace,venue,address}` sin modificar ni copiar datos persistidos. Los pedidos antiguos sin indicador conservan sus ubicaciones explícitas; sólo las frases completas «En el mismo establecimiento» y «En el mismo lugar», sin dirección de recepción contradictoria, se interpretan como una referencia al lugar general. No se realizan migraciones ni escrituras al leer. La validación no exige ubicación propia si la recepción está desactivada o corresponde al mismo lugar. El prompt recibe únicamente la ubicación efectiva, pide evitar bloques duplicados cuando es el mismo lugar y no inventa otra fecha u horario para la recepción.
+
 Callable `generateInvitationAlternatives`, región `southamerica-east1`, Node.js 22. Requiere una sesión cuyo UID exista actualmente en `admins/{uid}`. Entrada:
 
 ```js
