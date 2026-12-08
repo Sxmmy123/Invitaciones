@@ -82,20 +82,21 @@ service cloud.firestore {
         && s.type.matches('(?s).{1,60}') && s.name.matches('(?s).{3,160}');
     }
     function sponsorAt(s, i) { return s.size() <= i || validSponsor(s[i]); }
-    function validDetails(d) {
+    function validDetails(d) { return validDetailsData(d, false); }
+    function validDetailsData(d, pendingLocations) {
       return d.keys().hasOnly(['customerName','phone','graduate','father','mother','school','eventDate','eventTime','venue','address','reception','receptionVenue','receptionAddress','sponsors','city','year','quantity','notes'])
         && stringMax(d.customerName,100) && d.customerName.size() >= 3
         && validPhone(d.phone)
         && stringMax(d.graduate,160) && d.graduate.size() >= 3
         && stringMax(d.father,160) && stringMax(d.mother,160)
         && stringMax(d.school,160) && d.school.size() >= 2
-        && stringMax(d.eventDate,10) && d.eventDate.size() == 10
-        && stringMax(d.eventTime,5) && d.eventTime.size() == 5
+        && stringMax(d.eventDate,10) && d.eventDate.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && calendarDate(d.eventDate)
+        && stringMax(d.eventTime,5) && d.eventTime.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
         && stringMax(d.venue,160) && d.venue.size() >= 2
-        && stringMax(d.address,300) && d.address.size() >= 3
+        && stringMax(d.address,300) && ((pendingLocations && d.address == '') || d.address.size() >= 3)
         && d.reception is bool && stringMax(d.receptionVenue,160) && stringMax(d.receptionAddress,300)
-        && (!d.reception || (d.receptionVenue.size() > 0 && d.receptionAddress.size() > 0))
-        && stringMax(d.city,100) && d.city.size() >= 2
+        && (!d.reception || (d.receptionVenue.size() > 0 && (pendingLocations || d.receptionAddress.size() > 0)))
+        && stringMax(d.city,100) && ((pendingLocations && d.city == '') || d.city.size() >= 2)
         && d.year is int && d.year >= 2020 && d.year <= 2100
         && d.quantity is int && d.quantity > 0 && d.quantity <= 10000
         && stringMax(d.notes,1500)
@@ -173,6 +174,16 @@ service cloud.firestore {
         && stringMax(request.resource.data.adminNotes,1500)
         && validDeliveryDate(request.resource.data.get('deliveryDate', ''))
         && request.resource.data.updatedAt == request.time;
+      allow update: if admin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['details','customerName','phone','requestedQuantity','updatedAt','clientRevision','clientEditedAt'])
+        && request.resource.data.customerName == request.resource.data.details.customerName
+        && request.resource.data.phone == request.resource.data.details.phone
+        && request.resource.data.requestedQuantity == request.resource.data.details.quantity
+        && validDetailsData(request.resource.data.details, true)
+        && request.resource.data.clientRevision is int
+        && request.resource.data.clientRevision == resource.data.get('clientRevision', 0) + 1
+        && request.resource.data.clientEditedAt == request.time
+        && request.resource.data.updatedAt == request.time;
       allow update: if activeProfile() && resource.data.ownerId == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['details','customerName','phone','requestedQuantity','updatedAt','clientRevision','clientEditedAt'])
         && request.resource.data.customerName == request.resource.data.details.customerName
@@ -225,6 +236,10 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/orders/$(orderId))
         && exists(/databases/$(database)/documents/designs/$(designId)) && validUsage(request.resource.data);
       allow delete: if false;
+    }
+    match /orderGenerations/{generationId} {
+      allow read: if admin();
+      allow write: if false;
     }
     match /orderArtwork/{orderId} {
       function validArtwork(d) {

@@ -32,6 +32,8 @@ import {
   createOrder,
   errorMessage,
   getOrder,
+  adminInvitationSchema,
+  updateAdminOrderDetails,
   updateClientOrder,
 } from "./services";
 import {
@@ -112,11 +114,20 @@ export function EditInvitation() {
   return order ? <InvitationForm key={order.id} order={order} /> : <Loading />;
 }
 
-export default function InvitationForm({ order }: { order?: Order }) {
+export default function InvitationForm({
+  order,
+  adminEdit = false,
+  onSaved,
+}: {
+  order?: Order;
+  adminEdit?: boolean;
+  onSaved?: () => void;
+}) {
   const { user, profile } = useSession();
   const uid = user!.uid;
+  const draftOwner = adminEdit ? uid + ":admin" : uid;
   const [savedId, setSavedId] = useState(order?.id || null);
-  const draftId = uid + (savedId ? ":order:" + savedId : "");
+  const draftId = draftOwner + (savedId ? ":order:" + savedId : "");
   const [initial] = useState(() => {
     const baseline = copyInvitation(
       order?.details || {
@@ -126,7 +137,7 @@ export default function InvitationForm({ order }: { order?: Order }) {
       },
     );
     const exactDraft = loadDraft(draftId);
-    const draft = exactDraft || (order ? loadDraft(uid) : null);
+    const draft = exactDraft || (!adminEdit && order ? loadDraft(uid) : null);
     const source = draft ? (exactDraft ? draftId : uid) : null;
     const dirty = !!draft && !sameInvitation(draft.data, baseline);
     const view =
@@ -145,7 +156,9 @@ export default function InvitationForm({ order }: { order?: Order }) {
     };
   });
   const [step, setStep] = useState(initial.view?.step || 0),
-    [mode, setMode] = useState<DraftMode>(initial.view?.mode || "full"),
+    [mode, setMode] = useState<DraftMode>(
+      adminEdit ? "full" : initial.view?.mode || "full",
+    ),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [draftConflict, setDraftConflict] = useState(initial.conflict),
@@ -175,7 +188,7 @@ export default function InvitationForm({ order }: { order?: Order }) {
   stepRef.current = step;
   modeRef.current = mode;
   const form = useForm<Invitation>({
-    resolver: zodResolver(invitationSchema),
+    resolver: zodResolver(adminEdit ? adminInvitationSchema : invitationSchema),
     defaultValues: initial.data,
     mode: "onTouched",
   });
@@ -330,24 +343,29 @@ export default function InvitationForm({ order }: { order?: Order }) {
       const editing = !!savedId;
       let result: { id: string; code: string; revision: number };
       if (savedId) {
-        const revision = await updateClientOrder(
-          savedId,
-          data,
-          baseRevision.current ?? 0,
-        );
+        const revision = await (
+          adminEdit ? updateAdminOrderDetails : updateClientOrder
+        )(savedId, data, baseRevision.current ?? 0);
         result = { id: savedId, code, revision };
-      } else result = await createOrder(data);
+      } else {
+        if (adminEdit)
+          throw new Error(
+            "Selecciona un pedido existente para editar sus datos.",
+          );
+        result = await createOrder(data);
+      }
       baseRevision.current = result.revision;
       baseline.current = copyInvitation(form.getValues());
       previousValues.current = copyInvitation(form.getValues());
       dirty.current = false;
       clearPendingDrafts();
-      const nextDraftId = uid + ":order:" + result.id;
+      const nextDraftId = draftOwner + ":order:" + result.id;
       saveDraftView(nextDraftId, stepRef.current, modeRef.current);
       setSavedId(result.id);
       setCode(result.code);
       setSaved(null);
       setSubmitted({ code: result.code, edited: editing });
+      onSaved?.();
     } catch (e) {
       setError(errorMessage(e));
       if (
@@ -409,7 +427,7 @@ export default function InvitationForm({ order }: { order?: Order }) {
     const pending =
       !!order &&
       (name === "address" || name === "city" || name === "receptionAddress") &&
-      !order.details[name].trim() &&
+      (adminEdit || !order.details[name].trim()) &&
       !String(values[name] ?? "").trim();
     const describedBy =
       [message ? id + "-error" : "", pending ? id + "-pending" : ""]
@@ -423,7 +441,13 @@ export default function InvitationForm({ order }: { order?: Order }) {
           id={id}
           type={type}
           placeholder={placeholder}
-          required={!optional}
+          required={
+            !optional &&
+            !(
+              adminEdit &&
+              ["address", "city", "receptionAddress"].includes(name)
+            )
+          }
           autoComplete={
             name === "customerName"
               ? "name"
@@ -767,7 +791,9 @@ export default function InvitationForm({ order }: { order?: Order }) {
         <div>
           <h1>Datos de la invitación</h1>
           <p className="page-description">
-            Completa los datos tal como deben aparecer.
+            {adminEdit
+              ? "Corrige los datos del pedido. Las direcciones y la ciudad pueden quedar pendientes; los pagos se conservan."
+              : "Completa los datos tal como deben aparecer."}
           </p>
           {code && (
             <p className="form-order-code">

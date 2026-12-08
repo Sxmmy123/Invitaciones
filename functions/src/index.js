@@ -11,11 +11,112 @@ import {
 } from "./analyze.js";
 import { inspectImage, readBounded } from "./image.js";
 import { detectImage } from "./openai.js";
+import { createGenerateInvitationAlternatives } from "./generation.js";
+import { createGenerationStore } from "./generation-store.js";
+import { editInvitationImages } from "./image-edit.js";
 
 const app = getApps()[0] || initializeApp();
 const db = getFirestore(app);
 const apiKey = defineSecret("OPENAI_API_KEY");
 const model = defineString("OPENAI_VISION_MODEL", { default: "gpt-6.1-sol" });
+const imageModel = defineString("OPENAI_IMAGE_MODEL", {
+  default: "gpt-image-2.6-sunburst",
+});
+
+async function downloadOriginal(path) {
+  const bucket = getStorage(app).bucket();
+  const [metadata] = await bucket.file(path).getMetadata();
+  const size = Number(metadata.size);
+  if (
+    !Number.isFinite(size) ||
+    size <= 0 ||
+    size > MAX_IMAGE_BYTES ||
+    !["image/png", "image/jpeg", "image/webp"].includes(metadata.contentType)
+  )
+    throw new DetectionError(
+      "failed-precondition",
+      "Usa una imagen PNG, JPEG o WebP de hasta 20 MB.",
+    );
+  const stream = bucket
+    .file(path, { generation: metadata.generation })
+    .createReadStream();
+  const timer = setTimeout(
+    () =>
+      stream.destroy(
+        new DetectionError(
+          "deadline-exceeded",
+          "La descarga tardó demasiado. Inténtalo de nuevo.",
+        ),
+      ),
+    25_000,
+  );
+  timer.unref();
+  try {
+    return inspectImage(await readBounded(stream), metadata.contentType);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const generateAlternatives = createGenerateInvitationAlternatives({
+  ...createGenerationStore({ db, model: () => imageModel.value() }),
+  downloadImage: downloadOriginal,
+  async edit(image, prompt) {
+    return editInvitationImages(image, prompt, {
+      apiKey: apiKey.value(),
+      model: imageModel.value(),
+    });
+  },
+  async saveImage(path, image) {
+    await getStorage(app)
+      .bucket()
+      .file(path)
+      .save(image.bytes, {
+        resumable: false,
+        validation: "crc32c",
+        preconditionOpts: { ifGenerationMatch: 0 },
+        metadata: {
+          contentType: "image/png",
+          cacheControl: "private, max-age=3600",
+        },
+      });
+  },
+});
+
+export const generateInvitationAlternatives = onCall(
+  {
+    region: "southamerica-east1",
+    secrets: [apiKey],
+    timeoutSeconds: 540,
+    memory: "1GiB",
+    minInstances: 0,
+    maxInstances: 2,
+    concurrency: 1,
+    cors: [
+      "https://sxmmy123.github.io",
+      "https://invitacion-data.web.app",
+      "https://invitacion-data.firebaseapp.com",
+      /^http:\/\/localhost(?::\d+)?$/,
+    ],
+  },
+  async (request) => {
+    try {
+      return await generateAlternatives(request);
+    } catch (error) {
+      if (error instanceof DetectionError)
+        throw new HttpsError(error.code, error.message);
+      if (error?.name === "TimeoutError" || error?.name === "AbortError")
+        throw new HttpsError(
+          "deadline-exceeded",
+          "La generación tardó demasiado. Revisa el historial antes de volver a intentar.",
+        );
+      throw new HttpsError(
+        "internal",
+        "No pudimos guardar las tres alternativas. Revisa el historial y vuelve a intentar más tarde.",
+      );
+    }
+  },
+);
 
 const analyze = createAnalyzeDesign({
   async authorizeAndConsume(uid) {

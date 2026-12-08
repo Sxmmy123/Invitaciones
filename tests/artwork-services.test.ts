@@ -12,6 +12,8 @@ const fake = vi.hoisted(() => ({
   clock: 0,
   auth: { currentUser: { uid: "admin" } },
   storage: {},
+  readBack: vi.fn(),
+  commitError: null as Error | null,
 }));
 
 vi.mock("../src/firebase", () => ({ app: {}, db: {}, auth: fake.auth }));
@@ -43,7 +45,7 @@ vi.mock("firebase/firestore", () => {
     }),
     onSnapshot: vi.fn(),
     serverTimestamp: () => ({ serverTimestamp: true }),
-    getDocFromServer: async (reference: Reference) => snapshot(reference),
+    getDocFromServer: fake.readBack,
     runTransaction: async (
       _db: unknown,
       callback: (transaction: {
@@ -66,6 +68,7 @@ vi.mock("firebase/firestore", () => {
           writes.push({ reference, data, replace: false });
         },
       });
+      if (fake.commitError) throw fake.commitError;
       const timestamp = { seconds: 1_700_000_000, nanoseconds: ++fake.clock };
       const committed = new Map(fake.documents);
       for (const write of writes) {
@@ -144,6 +147,9 @@ beforeEach(() => {
   fake.uploads.length = 0;
   fake.commits = 0;
   fake.clock = 0;
+  fake.readBack.mockReset();
+  fake.readBack.mockResolvedValue({ exists: () => false });
+  fake.commitError = null;
   const { id: orderId, ...orderData } = structuredClone(order);
   const { id: designId, ...designData } = structuredClone(design);
   fake.documents.set(`orders/${orderId}`, orderData);
@@ -160,8 +166,11 @@ describe("Imagen final e historial del diseño sin servicios externos", () => {
       confirmedQuantity: 100,
       createdBy: "admin",
     });
-    expect(saved.createdAt).toEqual({ seconds: 1_700_000_000, nanoseconds: 1 });
-    expect(fake.documents.get("orderArtwork/order-one")).toEqual(saved);
+    expect(saved.createdAt).toBeNull();
+    expect(fake.documents.get("orderArtwork/order-one")).toEqual({
+      ...saved,
+      createdAt: { seconds: 1_700_000_000, nanoseconds: 1 },
+    });
     expect(fake.documents.get("designs/design-one")?.useCount).toBe(1);
     expect(
       fake.documents.get("designUsage/design-one/orders/order-one"),
@@ -182,15 +191,53 @@ describe("Imagen final e historial del diseño sin servicios externos", () => {
     const currentDesign = fake.documents.get("designs/design-one")!;
     expect(currentDesign.useCount).toBe(1);
     expect(currentDesign.updatedAt).toEqual(designVersion);
-    expect(currentDesign.lastUsedAt).toEqual(second.createdAt);
+    expect(currentDesign.lastUsedAt).toEqual({
+      seconds: 1_700_000_000,
+      nanoseconds: 2,
+    });
     expect(
       fake.documents.get("designUsage/design-one/orders/order-one")?.usedAt,
-    ).toEqual(second.createdAt);
+    ).toEqual(currentDesign.lastUsedAt);
     expect(fake.documents.get("orderArtwork/order-one")?.path).toBe(
       second.path,
     );
     expect(second.path).not.toBe(first.path);
     expect(fake.uploads).toHaveLength(2);
+  });
+
+  it("confirma el guardado aunque otra lectura todavía indique documento inexistente", async () => {
+    fake.readBack.mockResolvedValue({ exists: () => false });
+    const saved = await saveOrderArtwork(order, design, canvas());
+    expect(saved.path).toBe(fake.documents.get("orderArtwork/order-one")?.path);
+    expect(fake.commits).toBe(1);
+    expect(fake.uploads).toHaveLength(1);
+    expect(fake.documents.get("designs/design-one")?.useCount).toBe(1);
+    expect(fake.readBack).not.toHaveBeenCalled();
+  });
+
+  it("no convierte una lectura posterior sin red en otro intento de subir y contar", async () => {
+    fake.readBack.mockRejectedValue(
+      new Error("Red interrumpida tras el commit"),
+    );
+    const saved = await saveOrderArtwork(order, design, canvas());
+    expect(saved.createdAt).toBeNull();
+    expect(fake.commits).toBe(1);
+    expect(fake.uploads).toHaveLength(1);
+    expect(fake.documents.get("designs/design-one")?.useCount).toBe(1);
+    expect(fake.readBack).not.toHaveBeenCalled();
+  });
+
+  it("sí informa un fallo de la transacción y no confirma un documento que no se guardó", async () => {
+    fake.commitError = new Error("No se pudo confirmar la transacción");
+    await expect(saveOrderArtwork(order, design, canvas())).rejects.toThrow(
+      "No se pudo confirmar la transacción",
+    );
+    expect(fake.commits).toBe(0);
+    expect(fake.documents.has("orderArtwork/order-one")).toBe(false);
+    expect(fake.documents.has("designUsage/design-one/orders/order-one")).toBe(
+      false,
+    );
+    expect(fake.documents.get("designs/design-one")?.useCount).toBeUndefined();
   });
 
   it("incrementa el contador al utilizar el mismo diseño en otro pedido", async () => {
@@ -222,7 +269,10 @@ describe("Imagen final e historial del diseño sin servicios externos", () => {
       await expect(saveOrderArtwork(order, design, canvas())).rejects.toThrow(
         "Los datos o la cantidad del pedido cambiaron",
       );
-      expect(fake.documents.get("orderArtwork/order-one")).toEqual(previous);
+      expect(fake.documents.get("orderArtwork/order-one")).toEqual({
+        ...previous,
+        createdAt: { seconds: 1_700_000_000, nanoseconds: 1 },
+      });
       expect(fake.documents.get("designs/design-one")?.useCount).toBe(1);
       expect(fake.commits).toBe(1);
     },

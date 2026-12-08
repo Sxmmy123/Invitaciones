@@ -1,46 +1,39 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
+  Check,
   Download,
+  Expand,
+  ImageOff,
   ImagePlus,
-  Plus,
+  Pencil,
   Printer,
+  RefreshCw,
+  RotateCcw,
   Save,
-  ScanText,
-  Trash2,
-  X,
 } from "lucide-react";
 import { useSession, useToast } from "./context";
-import { watchOrders } from "./services";
+import { errorMessage, watchOrders } from "./services";
 import type { Order } from "./model";
-import { Empty, Loading, Sheet } from "./ui";
+import { Empty, Loading } from "./ui";
+import type { DesignTemplate } from "./design-model";
+import { designError, loadDesignAsset, watchDesigns } from "./design-services";
+import { downloadDesignPng, printDesign } from "./design-render";
+import { watchOrderArtwork, type OrderArtwork } from "./artwork-services";
 import {
-  designFields,
-  designSchema,
-  newTextRegion,
-  resolveRegionText,
-  type DesignTemplate,
-  type TextRegion,
-} from "./design-model";
-import {
-  analyzeDesign,
-  designError,
-  loadDesignAsset,
-  saveDesign,
-  uploadDesignAsset,
-  watchDesigns,
-} from "./design-services";
-import { downloadDesignPng, printDesign, renderDesign } from "./design-render";
-import {
-  saveOrderArtwork,
-  watchOrderArtwork,
-  type OrderArtwork,
-} from "./artwork-services";
+  generateInvitationAlternatives,
+  saveGeneratedAlternative,
+  watchOrderGenerations,
+  type GenerationAlternative,
+  type GenerationResult,
+} from "./generation-services";
+import { missingInvitationFields } from "../functions/src/invitation-data.js";
+import DesignImageViewer from "./DesignImageViewer";
 import "./designs.css";
-import { prepareDesignImage } from "./image-preparation";
 
 function useAsset(path: string) {
+  const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{
     path: string;
     url: string;
@@ -54,454 +47,507 @@ function useAsset(path: string) {
     if (path)
       loadDesignAsset(path)
         .then((blob) => {
+          if (!active) return;
           url = URL.createObjectURL(blob);
-          if (active) setState({ path, url, blob, error: "" });
-          else URL.revokeObjectURL(url);
+          setState({ path, url, blob, error: "" });
         })
-        .catch((e) => {
+        .catch((error) => {
           if (active)
-            setState({ path, url: "", blob: null, error: designError(e) });
+            setState({ path, url: "", blob: null, error: designError(error) });
         });
     return () => {
       active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [path]);
-  return state.path === path ? state : { path, url: "", blob: null, error: "" };
+  }, [path, attempt]);
+  return {
+    ...(state.path === path ? state : { path, url: "", blob: null, error: "" }),
+    retry: () => setAttempt((value) => value + 1),
+  };
 }
-function DesignCard({
-  design,
-  open,
-}: {
-  design: DesignTemplate;
-  open: () => void;
-}) {
-  const asset = useAsset(design.backgroundPath || design.originalPath);
+
+function useCanvas(path: string, blob: Blob | null, url: string) {
+  const [state, setState] = useState<{
+    path: string;
+    canvas: HTMLCanvasElement | null;
+    error: string;
+  }>({ path: "", canvas: null, error: "" });
+  useEffect(() => {
+    let active = true;
+    let image: ImageBitmap | HTMLImageElement | null = null;
+    setState({ path, canvas: null, error: "" });
+    if (blob && url)
+      void (async () => {
+        try {
+          image =
+            typeof createImageBitmap === "function"
+              ? await createImageBitmap(blob)
+              : await new Promise<HTMLImageElement>((resolve, reject) => {
+                  const element = new Image();
+                  element.onload = () => resolve(element);
+                  element.onerror = () =>
+                    reject(new Error("No se pudo abrir la imagen."));
+                  element.src = url;
+                });
+          if (!active) return;
+          const canvas = document.createElement("canvas");
+          canvas.width =
+            image instanceof HTMLImageElement
+              ? image.naturalWidth
+              : image.width;
+          canvas.height =
+            image instanceof HTMLImageElement
+              ? image.naturalHeight
+              : image.height;
+          const context = canvas.getContext("2d");
+          if (!context || !canvas.width || !canvas.height)
+            throw new Error(
+              "No se pudo preparar la imagen para descargar o imprimir.",
+            );
+          context.drawImage(image, 0, 0);
+          setState({ path, canvas, error: "" });
+        } catch (error) {
+          if (active)
+            setState({ path, canvas: null, error: errorMessage(error) });
+        } finally {
+          if (image && "close" in image) image.close();
+        }
+      })();
+    return () => {
+      active = false;
+    };
+  }, [path, blob, url]);
+  return state.path === path ? state : { path, canvas: null, error: "" };
+}
+
+function ImageThumbnail({ path, name }: { path: string; name: string }) {
+  const asset = useAsset(path);
   return (
-    <button className="design-card" onClick={open}>
-      <div className="design-thumbnail">
-        {asset.url ? (
-          <img src={asset.url} alt="" loading="lazy" />
-        ) : (
-          <ImagePlus size={30} />
-        )}
-      </div>
-      <strong>{design.name}</strong>
-      <span>
-        {design.regions.length} zonas de texto · {design.printWidthMm} ×{" "}
-        {design.printHeightMm} mm
-      </span>
-    </button>
+    <span className="studio-thumbnail">
+      {asset.url ? (
+        <img src={asset.url} alt={name} loading="lazy" />
+      ) : asset.error ? (
+        <ImageOff size={28} aria-hidden="true" />
+      ) : (
+        <ImagePlus size={28} aria-hidden="true" />
+      )}
+    </span>
   );
 }
+function sameOrderVersion(
+  order: Order,
+  image: Pick<GenerationResult, "clientRevision" | "confirmedQuantity">,
+) {
+  return (
+    image.clientRevision === (order.clientRevision || 0) &&
+    image.confirmedQuantity ===
+      (order.confirmedQuantity ?? order.requestedQuantity)
+  );
+}
+function mergeResults(
+  current: GenerationResult[],
+  incoming: GenerationResult[],
+) {
+  const map = new Map(current.map((item) => [item.generationId, item]));
+  incoming.forEach((item) => {
+    const previous = map.get(item.generationId);
+    map.set(item.generationId, {
+      ...item,
+      createdAt: item.createdAt ?? previous?.createdAt,
+    });
+  });
+  return [...map.values()].sort(
+    (a, b) =>
+      (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0) ||
+      (b.createdAt?.nanoseconds || 0) - (a.createdAt?.nanoseconds || 0),
+  );
+}
+function newestArtwork(
+  current: OrderArtwork | null,
+  incoming: OrderArtwork | null,
+) {
+  if (!current || !incoming || current.orderId !== incoming.orderId)
+    return incoming;
+  const comparison =
+    (current.createdAt?.seconds || 0) - (incoming.createdAt?.seconds || 0) ||
+    (current.createdAt?.nanoseconds || 0) -
+      (incoming.createdAt?.nanoseconds || 0);
+  return comparison > 0 ? current : incoming;
+}
+function generationLabel(result: GenerationResult, index: number) {
+  const date = result.createdAt?.seconds
+    ? new Date(result.createdAt.seconds * 1000).toLocaleString("es-BO", {
+        dateStyle: "short",
+        timeStyle: "short",
+      })
+    : `Generación ${index + 1}`;
+  return `${result.designName} · ${date}`;
+}
+function generationError(error: unknown) {
+  if ((error as { code?: string })?.code === "functions/deadline-exceeded")
+    return "La creación tardó más de lo esperado. Revisa el historial antes de volver a generar.";
+  return errorMessage(error);
+}
+
 export default function OrderDesignStudio() {
-  const { user } = useSession(),
-    toast = useToast();
+  const { user } = useSession();
+  const toast = useToast();
   const { id: orderId = "" } = useParams<{ id: string }>();
-  const [designs, setDesigns] = useState<DesignTemplate[]>([]),
-    [orders, setOrders] = useState<Order[]>([]),
-    [loaded, setLoaded] = useState(false),
-    [ordersLoaded, setOrdersLoaded] = useState(false);
-  const [design, setDesign] = useState<DesignTemplate | null>(null),
-    [isNew, setIsNew] = useState(false),
-    [dirty, setDirty] = useState(false);
-  const [selected, setSelected] = useState("");
-  const [view, setView] = useState<"prepare" | "final">("prepare"),
-    [artwork, setArtwork] = useState<OrderArtwork | null>(null),
-    [savedCanvas, setSavedCanvas] = useState<{
-      path: string;
-      canvas: HTMLCanvasElement;
-    } | null>(null),
-    [unsavedOutput, setUnsavedOutput] = useState(false);
-  const [busy, setBusy] = useState(""),
-    [error, setError] = useState(""),
-    [help, setHelp] = useState(false),
-    [analyzeConfirm, setAnalyzeConfirm] = useState(false);
-  const [output, setOutput] = useState<{
-    canvas: HTMLCanvasElement;
-    url: string;
-    warnings: string[];
-    orderSnapshot: Order;
-    designSnapshot: DesignTemplate;
-  } | null>(null);
-  const backgroundRef = useRef<HTMLInputElement>(null),
-    fontRef = useRef<HTMLInputElement>(null);
-  const stage = useRef<HTMLDivElement>(null),
-    drag = useRef<{
-      x: number;
-      y: number;
-      left: number;
-      top: number;
-      id: string;
-    } | null>(null);
-  const generation = useRef(0);
-  const asset = useAsset(design?.backgroundPath || design?.originalPath || "");
-  const savedAsset = useAsset(artwork?.path || "");
-  const order = orders.find((o) => o.id === orderId),
-    region = design?.regions.find((r) => r.id === selected);
+  const [designs, setDesigns] = useState<DesignTemplate[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [designsLoaded, setDesignsLoaded] = useState(false);
+  const [ordersLoaded, setOrdersLoaded] = useState(false);
+  const [designErrorText, setDesignErrorText] = useState("");
+  const [orderError, setOrderError] = useState("");
+  const [historyError, setHistoryError] = useState("");
+  const [artworkError, setArtworkError] = useState("");
+  const [error, setError] = useState("");
+  const [designId, setDesignId] = useState("");
+  const [showPicker, setShowPicker] = useState(true);
+  const [adjustments, setAdjustments] = useState("");
+  const [generationState, setGenerationState] = useState<{
+    orderId: string;
+    items: GenerationResult[];
+  }>({ orderId: "", items: [] });
+  const [generationId, setGenerationId] = useState("");
+  const [alternativeId, setAlternativeId] = useState("");
+  const [artwork, setArtwork] = useState<OrderArtwork | null>(null);
+  const [view, setView] = useState<"generate" | "saved">("generate");
+  const [busy, setBusy] = useState<"generate" | "save" | "">("");
+  const [viewer, setViewer] = useState<"alternatives" | "saved" | null>(null);
+  const [viewerId, setViewerId] = useState("");
+  const mounted = useRef(true),
+    operation = useRef(0),
+    locked = useRef(false),
+    interacted = useRef(false),
+    restored = useRef(false);
+  const resultsSection = useRef<HTMLElement>(null);
+  const order = orders.find((item) => item.id === orderId);
+  const availableDesigns = designs.filter((item) => !item.deleting);
+  const design = availableDesigns.find((item) => item.id === designId);
+  const generations =
+    generationState.orderId === orderId ? generationState.items : [];
+  const result = generations.find((item) => item.generationId === generationId);
+  const alternative = result?.alternatives.find(
+    (item) => item.id === alternativeId,
+  );
+  const currentArtwork = artwork?.orderId === orderId ? artwork : null;
+  const missing = order ? missingInvitationFields(order.details) : [];
+  const staleResult = !!(
+    order &&
+    result &&
+    (missing.length || !sameOrderVersion(order, result))
+  );
+  const staleArtwork = !!(
+    order &&
+    currentArtwork &&
+    (missing.length || !sameOrderVersion(order, currentArtwork))
+  );
+  const displayPath =
+    view === "saved" ? currentArtwork?.path || "" : alternative?.path || "";
+  const displayAsset = useAsset(displayPath);
+  const displayCanvas = useCanvas(
+    displayPath,
+    displayAsset.blob,
+    displayAsset.url,
+  );
+  const staleDisplay = view === "saved" ? staleArtwork : staleResult;
+  const printInfo =
+    view === "saved" && currentArtwork
+      ? {
+          name: currentArtwork.designName,
+          printWidthMm: currentArtwork.printWidthMm,
+          printHeightMm: currentArtwork.printHeightMm,
+        }
+      : result
+        ? {
+            name: result.designName,
+            printWidthMm: result.printWidthMm,
+            printHeightMm: result.printHeightMm,
+          }
+        : null;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      operation.current++;
+    };
+  }, []);
+  useEffect(() => {
+    operation.current++;
+    locked.current = false;
+    interacted.current = false;
+    restored.current = false;
+    setBusy("");
+    setGenerationState({ orderId, items: [] });
+    setGenerationId("");
+    setAlternativeId("");
+    setDesignId("");
+    setShowPicker(true);
+    setArtwork(null);
+    setView("generate");
+    setViewer(null);
+    setAdjustments("");
+    setError("");
+  }, [orderId]);
   useEffect(
     () =>
       watchDesigns(
-        (v) => {
-          setDesigns(v);
-          setLoaded(true);
+        (items) => {
+          setDesigns(items);
+          setDesignsLoaded(true);
+          setDesignErrorText("");
         },
-        (e) => {
-          setError(designError(e));
-          setLoaded(true);
+        (failure) => {
+          setDesignErrorText(designError(failure));
+          setDesignsLoaded(true);
         },
       ),
     [],
   );
   useEffect(() => {
-    if (user)
-      return watchOrders(
-        user.uid,
-        true,
-        (rows) => {
-          setOrders(rows);
-          setOrdersLoaded(true);
-        },
-        (e) => {
-          setError(designError(e));
-          setOrdersLoaded(true);
-        },
-      );
+    if (!user) return;
+    return watchOrders(
+      user.uid,
+      true,
+      (items) => {
+        setOrders(items);
+        setOrdersLoaded(true);
+        setOrderError("");
+      },
+      (failure) => {
+        setOrderError(errorMessage(failure));
+        setOrdersLoaded(true);
+      },
+    );
   }, [user?.uid]);
   useEffect(() => {
-    let first = true;
-    setArtwork(null);
+    setHistoryError("");
+    if (!orderId || orderId.includes("/")) return;
+    return watchOrderGenerations(
+      orderId,
+      (items) => {
+        setGenerationState((current) => ({
+          orderId,
+          items: mergeResults(
+            current.orderId === orderId ? current.items : [],
+            items,
+          ),
+        }));
+        setHistoryError("");
+        if (!restored.current && !interacted.current && items.length) {
+          restored.current = true;
+          const latest = mergeResults([], items)[0];
+          setGenerationId(latest.generationId);
+          setAlternativeId(latest.alternatives[0]?.id || "");
+          setDesignId(latest.designId);
+          setShowPicker(false);
+        }
+      },
+      (failure) => setHistoryError(errorMessage(failure)),
+    );
+  }, [orderId]);
+  useEffect(() => {
+    setArtworkError("");
     if (!orderId || orderId.includes("/")) return;
     return watchOrderArtwork(
       orderId,
       (value) => {
-        setArtwork(value);
-        if (first && value) setView("final");
-        first = false;
+        setArtwork((current) => newestArtwork(current, value));
+        setArtworkError("");
+        if (value && !interacted.current) setView("saved");
       },
-      (e) => setError(designError(e)),
+      (failure) => setArtworkError(errorMessage(failure)),
     );
   }, [orderId]);
   useEffect(() => {
-    let active = true;
-    setSavedCanvas(null);
-    if (savedAsset.blob)
-      void createImageBitmap(savedAsset.blob)
-        .then((bitmap) => {
-          if (!active) {
-            bitmap.close();
-            return;
-          }
-          const canvas = document.createElement("canvas");
-          canvas.width = bitmap.width;
-          canvas.height = bitmap.height;
-          const context = canvas.getContext("2d");
-          if (!context) {
-            bitmap.close();
-            throw new Error("No se pudo abrir la imagen final.");
-          }
-          context.drawImage(bitmap, 0, 0);
-          bitmap.close();
-          setSavedCanvas({ path: savedAsset.path, canvas });
-        })
-        .catch((e) => {
-          if (active) setError(designError(e));
-        });
-    return () => {
-      active = false;
+    if (!busy) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
     };
-  }, [savedAsset.blob]);
-  useEffect(() => {
-    if (!dirty && !unsavedOutput) return;
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-    };
-    window.addEventListener("beforeunload", warn);
     const guard = (event: MouseEvent) => {
-      const link = (event.target as Element)?.closest?.("a[href]");
-      if (!link || event.defaultPrevented) return;
-      const href = link.getAttribute("href") || "";
       if (
-        href.startsWith("#") &&
-        href !== window.location.hash &&
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return;
+      const link =
+        event.target instanceof Element
+          ? event.target.closest<HTMLAnchorElement>("a[href]")
+          : null;
+      if (
+        !link ||
+        link.hasAttribute("download") ||
+        (link.target && link.target !== "_self")
+      )
+        return;
+      const destination = new URL(link.href, window.location.href);
+      if (
+        destination.origin !== location.origin ||
+        destination.href === location.href
+      )
+        return;
+      if (
         !window.confirm(
-          "Hay cambios o una imagen final sin guardar. ¿Salir del pedido?",
+          busy === "generate"
+            ? "Se están creando imágenes. ¿Salir del pedido?"
+            : "Se está guardando la imagen final. ¿Salir del pedido?",
         )
       ) {
         event.preventDefault();
         event.stopPropagation();
       }
     };
+    window.addEventListener("beforeunload", beforeUnload);
     document.addEventListener("click", guard, true);
     return () => {
-      window.removeEventListener("beforeunload", warn);
+      window.removeEventListener("beforeunload", beforeUnload);
       document.removeEventListener("click", guard, true);
     };
-  }, [dirty, unsavedOutput]);
-  useEffect(
-    () => () => {
-      if (output) URL.revokeObjectURL(output.url);
-    },
-    [output],
-  );
-  useEffect(() => {
-    generation.current++;
-    setOutput(null);
-    setUnsavedOutput(false);
-  }, [
-    orderId,
-    order?.clientRevision,
-    order?.updatedAt?.seconds,
-    order?.confirmedQuantity,
-  ]);
-  function change(values: Partial<DesignTemplate>) {
-    generation.current++;
-    setDesign((d) => (d ? { ...d, ...values } : d));
-    setDirty(true);
-    setOutput(null);
-    setUnsavedOutput(false);
-  }
-  function changeRegion(values: Partial<TextRegion>) {
-    if (!design || !region) return;
-    change({
-      regions: design.regions.map((r) =>
-        r.id === region.id ? { ...r, ...values } : r,
-      ),
-    });
-  }
-  function open(d: DesignTemplate) {
-    setDesign(structuredClone(d));
-    setIsNew(false);
-    setDirty(false);
-    setError("");
-    setSelected(d.regions[0]?.id || "");
-    setOutput(null);
-    setUnsavedOutput(false);
-  }
-  function leave() {
-    if (
-      (dirty || unsavedOutput) &&
-      !window.confirm("Hay cambios sin guardar. ¿Elegir otro diseño?")
-    )
-      return;
-    setDesign(null);
-    setDirty(false);
-    setOutput(null);
-    setUnsavedOutput(false);
+  }, [busy]);
+
+  function selectDesign(next: DesignTemplate) {
+    interacted.current = true;
+    setDesignId(next.id);
+    setShowPicker(false);
+    setGenerationId("");
+    setAlternativeId("");
     setError("");
   }
-  async function run(label: string, action: () => Promise<void>) {
-    setBusy(label);
+  function selectGeneration(id: string) {
+    if (locked.current) return;
+    interacted.current = true;
+    const next = generations.find((item) => item.generationId === id);
+    if (!next) return;
+    setGenerationId(id);
+    setAlternativeId(next.alternatives[0]?.id || "");
+    setDesignId(next.designId);
+    setShowPicker(false);
+    setView("generate");
     setError("");
-    try {
-      await action();
-    } catch (e) {
-      setError(designError(e));
-    } finally {
-      setBusy("");
-    }
-  }
-  async function save() {
-    if (!design) return;
-    await run("Guardando…", async () => {
-      const saved = await saveDesign(design, isNew);
-      setDesign(saved);
-      setIsNew(false);
-      setDirty(false);
-      toast("Diseño guardado para todos los administradores.");
-    });
-  }
-  async function detect() {
-    if (!design) return;
-    setAnalyzeConfirm(false);
-    await run("Analizando textos con IA…", async () => {
-      const regions = await analyzeDesign(design.id);
-      change({ regions });
-      setSelected(regions[0]?.id || "");
-      toast(
-        regions.length
-          ? "Zonas detectadas. Revisa los datos, la fuente y las posiciones antes de guardar."
-          : "No se detectaron textos variables. Puedes agregar zonas manualmente.",
-      );
-    });
-  }
-  async function addBackground(file?: File) {
-    if (!design || !file) return;
-    await run("Preparando y subiendo fondo…", async () => {
-      const prepared = await prepareDesignImage(file);
-      if (prepared.width !== design.width || prepared.height !== design.height)
-        throw new Error(
-          "El fondo debe tener las mismas dimensiones que la imagen original.",
-        );
-      const path = await uploadDesignAsset(design.id, prepared.file, "images");
-      change({ backgroundPath: path });
-      toast(
-        "Fondo añadido. Desactiva la cobertura de color en las zonas que ya no contienen texto.",
-      );
-    });
-  }
-  async function addFont(file?: File) {
-    if (!design || !file) return;
-    await run("Subiendo fuente…", async () => {
-      if (design.fontAssets.length >= 12)
-        throw new Error("Puedes guardar hasta 12 fuentes por diseño.");
-      const family =
-        file.name
-          .replace(/\.[^.]+$/, "")
-          .replace(/[^\p{L}\p{N} _-]/gu, "")
-          .slice(0, 90) || "Fuente original";
-      if (design.fontAssets.some((f) => f.family === family))
-        throw new Error(
-          "Esta fuente ya está añadida. Cambia el nombre del archivo si es otra variante.",
-        );
-      const font = await new FontFace(family, await file.arrayBuffer()).load();
-      document.fonts.add(font);
-      const path = await uploadDesignAsset(design.id, file, "fonts");
-      change({ fontAssets: [...design.fontAssets, { family, path }] });
-      toast("Fuente añadida. Selecciónala en cada zona correspondiente.");
-    });
   }
   async function generate() {
-    if (!design || !order) return;
-    await run("Preparando vista previa…", async () => {
-      designSchema.parse(design);
-      const version = generation.current;
-      if (!design.regions.length)
-        throw new Error("Agrega al menos una zona de texto antes de generar.");
-      const background = await loadDesignAsset(
-          design.backgroundPath || design.originalPath,
-        ),
-        fonts = new Map<string, Blob>();
-      await Promise.all(
-        design.fontAssets.map(async (f) =>
-          fonts.set(f.family, await loadDesignAsset(f.path)),
-        ),
+    if (!order || !design || locked.current || missing.length) return;
+    interacted.current = true;
+    locked.current = true;
+    const version = ++operation.current;
+    setBusy("generate");
+    setError("");
+    try {
+      const generated = await generateInvitationAlternatives(
+        structuredClone(order),
+        structuredClone(design),
+        adjustments.trim(),
       );
-      const rendered = await renderDesign(design, order, { background, fonts });
-      const blob = await new Promise<Blob>((resolve, reject) =>
-        rendered.canvas.toBlob(
-          (b) =>
-            b ? resolve(b) : reject(new Error("No se pudo generar la imagen.")),
-          "image/png",
-        ),
+      if (!mounted.current || version !== operation.current) return;
+      setGenerationState((current) => ({
+        orderId,
+        items: mergeResults(current.orderId === orderId ? current.items : [], [
+          generated,
+        ]),
+      }));
+      setGenerationId(generated.generationId);
+      setAlternativeId(generated.alternatives[0]?.id || "");
+      setView("generate");
+      toast("Las tres alternativas están listas. Revisa y elige una.");
+      requestAnimationFrame(() =>
+        resultsSection.current?.scrollIntoView({
+          block: "start",
+          behavior: "smooth",
+        }),
       );
-      if (version !== generation.current)
-        throw new Error(
-          "El pedido cambió durante la generación. Genera la vista previa de nuevo para usar los datos actuales.",
-        );
-      setOutput({
-        ...rendered,
-        url: URL.createObjectURL(blob),
-        orderSnapshot: structuredClone(order),
-        designSnapshot: structuredClone(design),
-      });
-      setUnsavedOutput(true);
-      setView("final");
-    });
+    } catch (failure) {
+      if (mounted.current && version === operation.current)
+        setError(generationError(failure));
+    } finally {
+      if (version === operation.current) {
+        locked.current = false;
+        if (mounted.current) setBusy("");
+      }
+    }
   }
   async function saveFinal() {
-    if (!output) return;
-    await run("Guardando imagen final…", async () => {
-      const saved = await saveOrderArtwork(
-        output.orderSnapshot,
-        output.designSnapshot,
-        output.canvas,
-      );
-      setArtwork(saved);
-      setUnsavedOutput(false);
-      setOutput(null);
-      toast("Imagen final guardada en este pedido.");
-    });
-  }
-  function addRegion() {
-    if (!design) return;
-    if (design.regions.length >= 80) {
-      setError("El máximo es de 80 zonas por diseño.");
+    if (!order || !result || !alternative || staleResult || locked.current)
       return;
+    interacted.current = true;
+    locked.current = true;
+    const version = ++operation.current;
+    setBusy("save");
+    setError("");
+    try {
+      const saved = await saveGeneratedAlternative(
+        structuredClone(order),
+        result,
+        alternative,
+      );
+      if (!mounted.current || version !== operation.current) return;
+      setArtwork((current) => newestArtwork(current, saved));
+      setView("saved");
+      toast("Imagen final guardada en este pedido.");
+    } catch (failure) {
+      if (mounted.current && version === operation.current)
+        setError(generationError(failure));
+    } finally {
+      if (version === operation.current) {
+        locked.current = false;
+        if (mounted.current) setBusy("");
+      }
     }
-    const next = newTextRegion();
-    next.fontSize = Math.max(12, Math.round(design.width * 0.035));
-    change({ regions: [...design.regions, next] });
-    setSelected(next.id);
   }
-  function startDrag(e: PointerEvent<HTMLButtonElement>, r: TextRegion) {
-    if (busy) return;
-    e.preventDefault();
-    setSelected(r.id);
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = {
-      x: e.clientX,
-      y: e.clientY,
-      left: r.x,
-      top: r.y,
-      id: r.id,
+  function alternativeTemplate(
+    item: GenerationAlternative,
+    index: number,
+  ): DesignTemplate {
+    return {
+      id: item.id,
+      name: `Alternativa ${index + 1} · ${order?.customerName || "Invitación"}`,
+      width: item.width,
+      height: item.height,
+      printWidthMm: result?.printWidthMm || 210,
+      printHeightMm: result?.printHeightMm || 297,
+      originalPath: item.path,
+      backgroundPath: "",
+      fontAssets: [],
+      regions: [],
+      createdBy: "",
     };
   }
-  function moveDrag(e: PointerEvent<HTMLButtonElement>) {
-    const initial = drag.current,
-      box = stage.current?.getBoundingClientRect();
-    if (!initial || !box || !design) return;
-    const r = design.regions.find((r) => r.id === initial.id);
-    if (!r) return;
-    change({
-      regions: design.regions.map((item) =>
-        item.id === r.id
-          ? {
-              ...item,
-              x:
-                Math.round(
-                  Math.max(
-                    0,
-                    Math.min(
-                      100 - r.width,
-                      initial.left +
-                        ((e.clientX - initial.x) / box.width) * 100,
-                    ),
-                  ) * 100,
-                ) / 100,
-              y:
-                Math.round(
-                  Math.max(
-                    0,
-                    Math.min(
-                      100 - r.height,
-                      initial.top +
-                        ((e.clientY - initial.y) / box.height) * 100,
-                    ),
-                  ) * 100,
-                ) / 100,
-            }
-          : item,
-      ),
-    });
-  }
-  const finalCanvas =
-    output?.canvas ||
-    (savedCanvas?.path === artwork?.path ? savedCanvas?.canvas : null);
-  const finalUrl = output?.url || savedAsset.url;
-  const staleArtwork = !!(
-    artwork &&
-    order &&
-    !output &&
-    (artwork.clientRevision !== (order.clientRevision || 0) ||
-      artwork.confirmedQuantity !==
-        (order.confirmedQuantity ?? order.requestedQuantity))
-  );
-  const finalPrintInfo = output
-    ? output.designSnapshot
-    : artwork
-      ? {
-          name: artwork.designName,
-          printWidthMm: artwork.printWidthMm,
-          printHeightMm: artwork.printHeightMm,
-        }
-      : null;
+  const viewerDesigns: DesignTemplate[] =
+    viewer === "alternatives" && result
+      ? result.alternatives.map(alternativeTemplate)
+      : viewer === "saved" && currentArtwork
+        ? [
+            {
+              id: "saved-artwork",
+              name: `Imagen final · ${order?.customerName || "Invitación"}`,
+              width: 1,
+              height: 1,
+              printWidthMm: currentArtwork.printWidthMm,
+              printHeightMm: currentArtwork.printHeightMm,
+              originalPath: currentArtwork.path,
+              backgroundPath: "",
+              fontAssets: [],
+              regions: [],
+              createdBy: currentArtwork.createdBy,
+            },
+          ]
+        : [];
+  const editLink = `/admin?pedido=${encodeURIComponent(orderId)}&editar=1`;
+
   if (!ordersLoaded) return <Loading />;
   if (!order)
     return (
       <Empty
         title="No se encontró este pedido"
-        text={error || "Regresa a Pedidos para seleccionar una invitación."}
+        text={
+          orderError || "Regresa a Pedidos para seleccionar una invitación."
+        }
       >
         <Link to="/admin" className="button secondary">
           Volver a Pedidos
@@ -509,27 +555,7 @@ export default function OrderDesignStudio() {
       </Empty>
     );
   return (
-    <div className="design-page">
-      <input
-        hidden
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        ref={backgroundRef}
-        onChange={(e) => {
-          void addBackground(e.target.files?.[0]);
-          e.target.value = "";
-        }}
-      />
-      <input
-        hidden
-        type="file"
-        accept=".ttf,.otf,.woff,.woff2"
-        ref={fontRef}
-        onChange={(e) => {
-          void addFont(e.target.files?.[0]);
-          e.target.value = "";
-        }}
-      />
+    <div className="design-page studio-page">
       <div className="page-heading design-heading">
         <div>
           <h1>Imagen final</h1>
@@ -539,638 +565,437 @@ export default function OrderDesignStudio() {
         </div>
         <div className="design-actions">
           <Link
+            className="icon-button studio-edit-client"
+            to={editLink}
+            title="Editar datos del cliente"
+            aria-label="Editar datos del cliente"
+          >
+            <Pencil size={20} />
+          </Link>
+          <Link
             className="button secondary"
             to={`/admin?pedido=${encodeURIComponent(orderId)}`}
           >
-            <ArrowLeft size={18} />
-            Volver al pedido
+            <ArrowLeft size={18} /> Volver al pedido
           </Link>
-          {design && view === "prepare" ? (
-            <>
-              <button
-                className="button secondary"
-                onClick={leave}
-                disabled={!!busy}
-              >
-                <ArrowLeft size={18} />
-                Elegir otro diseño
-              </button>
-              <button
-                className="button primary"
-                onClick={() => void save()}
-                disabled={!!busy || !dirty}
-              >
-                <Save size={18} />
-                Guardar ajustes{dirty ? " *" : ""}
-              </button>
-            </>
-          ) : null}
         </div>
       </div>
-      <div
-        className="design-order-bar order-artwork-tabs"
-        role="group"
-        aria-label="Imagen del pedido"
-      >
-        <button
-          className={view === "prepare" ? "button primary" : "button secondary"}
-          aria-pressed={view === "prepare"}
-          onClick={() => setView("prepare")}
-          disabled={!!busy}
+      {missing.length > 0 && (
+        <section
+          className="studio-missing"
+          role="alert"
+          aria-labelledby="studio-missing-title"
         >
-          Preparar imagen
+          <div>
+            <h2 id="studio-missing-title">Falta completar datos del pedido</h2>
+            <p>Completa estos datos antes de reemplazar o imprimir:</p>
+            <ul>
+              {missing.map((item) => (
+                <li key={item.field}>{item.label}</li>
+              ))}
+            </ul>
+          </div>
+          <Link className="button primary" to={editLink}>
+            <Pencil size={18} /> Completar datos
+          </Link>
+        </section>
+      )}
+      <div className="studio-tabs" role="group" aria-label="Imagen del pedido">
+        <button
+          type="button"
+          className={
+            view === "generate" ? "button primary" : "button secondary"
+          }
+          aria-pressed={view === "generate"}
+          disabled={!!busy}
+          onClick={() => {
+            interacted.current = true;
+            setView("generate");
+          }}
+        >
+          Crear alternativas
         </button>
         <button
-          className={view === "final" ? "button primary" : "button secondary"}
-          aria-pressed={view === "final"}
-          onClick={() => setView("final")}
+          type="button"
+          className={view === "saved" ? "button primary" : "button secondary"}
+          aria-pressed={view === "saved"}
           disabled={!!busy}
+          onClick={() => {
+            interacted.current = true;
+            setView("saved");
+          }}
         >
-          Imagen final
-        </button>
-        <button className="text-link" onClick={() => setHelp(true)}>
-          Cómo preparar la imagen
+          Imagen guardada
         </button>
       </div>
+      {[orderError, designErrorText, historyError, artworkError, error]
+        .filter(Boolean)
+        .map((message, index) => (
+          <p className="error-box" role="alert" key={index}>
+            {message}
+          </p>
+        ))}
       {busy && (
-        <p role="status" className="design-busy">
-          {busy}
-        </p>
+        <div
+          className="design-busy studio-progress"
+          role="status"
+          aria-live="polite"
+        >
+          <span className="spinner" />
+          <div>
+            <strong>
+              {busy === "generate"
+                ? "Creando tres alternativas…"
+                : "Guardando imagen final…"}
+            </strong>
+            <p>
+              {busy === "generate"
+                ? "Puede tardar unos minutos. Las alternativas aparecerán aquí cuando estén listas."
+                : "Espera la confirmación antes de salir."}
+            </p>
+          </div>
+        </div>
       )}
-      {error && (
-        <p role="alert" className="error-box">
-          {error}
-          <button
-            className="icon-button"
-            aria-label="Cerrar error"
-            onClick={() => setError("")}
+      {view === "generate" ? (
+        <>
+          <section
+            className="studio-section"
+            aria-labelledby="studio-design-title"
           >
-            <X size={16} />
-          </button>
-        </p>
-      )}
-      {view === "final" ? (
-        <section className="design-output order-artwork-output">
-          <h2>
-            {unsavedOutput
-              ? "Vista previa sin guardar"
-              : "Imagen final del pedido"}
-          </h2>
-          {staleArtwork && (
-            <p role="status" className="design-warning">
-              El pedido cambió después de guardar esta imagen. Prepara una nueva
-              para usar los datos actuales.
-            </p>
-          )}
-          {output && output.warnings.length > 0 && (
-            <div className="design-warning" role="status">
-              <strong>Revisa antes de imprimir</strong>
-              <ul>
-                {output.warnings.map((warning, i) => (
-                  <li key={i}>{warning}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {finalUrl ? (
-            <img
-              src={finalUrl}
-              alt={`Imagen final de ${order.details.graduate}`}
-            />
-          ) : savedAsset.error ? (
-            <p role="alert" className="error-box">
-              {savedAsset.error}
-            </p>
-          ) : artwork ? (
-            <Loading />
-          ) : (
-            <Empty
-              title="Todavía no hay una imagen final"
-              text="Selecciona un diseño y reemplaza sus textos con los datos de este pedido."
-            >
-              <button
-                className="button primary"
-                onClick={() => setView("prepare")}
-              >
-                Preparar imagen
-              </button>
-            </Empty>
-          )}
-          {finalUrl && (
-            <div className="design-actions">
-              {unsavedOutput && (
+            <div className="studio-section-heading">
+              <h2 id="studio-design-title">1. Selecciona un diseño</h2>
+              {!showPicker && (
                 <button
-                  className="button primary"
-                  onClick={() => void saveFinal()}
+                  type="button"
+                  className="button secondary small"
                   disabled={!!busy}
+                  onClick={() => {
+                    interacted.current = true;
+                    setShowPicker(true);
+                  }}
                 >
-                  <Save size={18} />
-                  Guardar imagen final
+                  Cambiar diseño
                 </button>
               )}
-              <button
-                className="button secondary"
-                disabled={!!busy || !finalCanvas || staleArtwork}
-                onClick={() =>
-                  finalCanvas &&
-                  void downloadDesignPng(
-                    finalCanvas,
-                    `${order.code}.png`,
-                  ).catch((e) => setError(designError(e)))
-                }
-              >
-                <Download size={18} />
-                Exportar PNG
-              </button>
-              <button
-                className="button secondary"
-                disabled={
-                  !!busy || !finalCanvas || !finalPrintInfo || staleArtwork
-                }
-                onClick={() =>
-                  finalCanvas &&
-                  finalPrintInfo &&
-                  void printDesign(finalCanvas, finalPrintInfo).catch((e) =>
-                    setError(designError(e)),
-                  )
-                }
-              >
-                <Printer size={18} />
-                Imprimir / Guardar PDF
-              </button>
-              <button
-                className="button secondary"
-                disabled={!!busy}
-                onClick={() => setView("prepare")}
-              >
-                {design ? "Ajustar imagen" : "Preparar otra imagen"}
-              </button>
             </div>
-          )}
-          {artwork && !unsavedOutput && (
-            <p className="design-hint">
-              Diseño utilizado: {artwork.designName}. La imagen guardada
-              permanece disponible al volver a este pedido.
-            </p>
-          )}
-        </section>
-      ) : !design ? (
-        !loaded ? (
-          <Loading />
-        ) : designs.length ? (
-          <div className="design-grid">
-            {designs
-              .filter((d) => !d.deleting)
-              .map((d) => (
-                <DesignCard key={d.id} design={d} open={() => open(d)} />
-              ))}
-          </div>
-        ) : (
-          <Empty
-            title="No hay diseños disponibles"
-            text="Carga las imágenes originales en la galería Diseños y después vuelve a este pedido."
-          >
-            <Link className="button primary" to="/admin/disenos">
-              Ir a Diseños
-            </Link>
-          </Empty>
-        )
-      ) : (
-        <>
-          <div className="design-tools">
-            <button
-              className="button secondary"
-              disabled={!!busy}
-              onClick={() =>
-                design.regions.length ? setAnalyzeConfirm(true) : void detect()
-              }
-            >
-              <ScanText size={18} />
-              Detectar textos con IA
-            </button>
-            <button
-              className="button secondary"
-              disabled={!!busy}
-              onClick={addRegion}
-            >
-              <Plus size={18} />
-              Añadir zona
-            </button>
-            <button
-              className="button secondary"
-              disabled={!!busy}
-              onClick={() => backgroundRef.current?.click()}
-            >
-              Cargar fondo sin textos
-            </button>
-            <button
-              className="button secondary"
-              disabled={!!busy}
-              onClick={() => fontRef.current?.click()}
-            >
-              Añadir fuente original
-            </button>
-          </div>
-          <fieldset className="design-workspace" disabled={!!busy}>
-            <div className="design-canvas-column">
-              <p className="design-hint">
-                Selecciona una zona para cambiar su dato. Arrástrala para
-                moverla.
-              </p>
-              {asset.error ? (
-                <p role="alert" className="error-box">
-                  {asset.error}
-                </p>
-              ) : !asset.url ? (
+            {showPicker ? (
+              !designsLoaded ? (
                 <Loading />
-              ) : (
-                <div
-                  ref={stage}
-                  className="design-stage"
-                  style={{ aspectRatio: `${design.width}/${design.height}` }}
+              ) : !availableDesigns.length ? (
+                <Empty
+                  icon={ImagePlus}
+                  title="No hay diseños disponibles"
+                  text="Sube las imágenes originales a la biblioteca y vuelve a este pedido."
                 >
-                  <img
-                    src={asset.url}
-                    alt="Diseño original con zonas de reemplazo"
-                    draggable={false}
-                  />
-                  {design.regions.map((r, i) => (
+                  <Link className="button secondary" to="/admin/disenos">
+                    Ir a Diseños
+                  </Link>
+                </Empty>
+              ) : (
+                <div className="studio-design-grid">
+                  {availableDesigns.map((item) => (
                     <button
-                      key={r.id}
-                      className={`design-region ${selected === r.id ? "selected" : ""}`}
-                      style={{
-                        left: `${r.x}%`,
-                        top: `${r.y}%`,
-                        width: `${r.width}%`,
-                        height: `${r.height}%`,
-                      }}
-                      aria-label={`Zona ${i + 1}: ${designFields.find(([key]) => key === r.field)?.[1] || r.field}`}
-                      onClick={() => setSelected(r.id)}
-                      onPointerDown={(e) => startDrag(e, r)}
-                      onPointerMove={moveDrag}
-                      onPointerUp={() => {
-                        drag.current = null;
-                      }}
-                      onPointerCancel={() => {
-                        drag.current = null;
-                      }}
+                      type="button"
+                      className={
+                        "studio-design-card" +
+                        (designId === item.id ? " selected" : "")
+                      }
+                      aria-pressed={designId === item.id}
+                      key={item.id}
+                      disabled={!!busy}
+                      onClick={() => selectDesign(item)}
                     >
-                      <span>{i + 1}</span>
+                      <ImageThumbnail
+                        path={item.originalPath}
+                        name={item.name}
+                      />
+                      <strong>{item.name}</strong>
+                      {designId === item.id && (
+                        <Check
+                          className="studio-selected-check"
+                          size={22}
+                          aria-hidden="true"
+                        />
+                      )}
                     </button>
                   ))}
                 </div>
-              )}
-              <div className="design-print-size">
-                <label>
-                  Ancho de impresión (mm)
-                  <input
-                    type="number"
-                    min={1}
-                    max={2000}
-                    step="0.1"
-                    value={design.printWidthMm}
-                    onChange={(e) =>
-                      change({ printWidthMm: Number(e.target.value) })
-                    }
-                  />
-                </label>
-                <label>
-                  Alto de impresión (mm)
-                  <input
-                    type="number"
-                    min={1}
-                    max={2000}
-                    step="0.1"
-                    value={design.printHeightMm}
-                    onChange={(e) =>
-                      change({ printHeightMm: Number(e.target.value) })
-                    }
-                  />
-                </label>
+              )
+            ) : design ? (
+              <div className="studio-chosen-design">
+                <ImageThumbnail path={design.originalPath} name={design.name} />
+                <div>
+                  <strong>{design.name}</strong>
+                  <p>
+                    Se usará esta imagen como base para las tres alternativas.
+                  </p>
+                </div>
               </div>
-              <p className="design-hint">
-                <strong>Diseño seleccionado:</strong> {design.name}
+            ) : !designsLoaded ? (
+              <Loading />
+            ) : (
+              <p className="design-warning">
+                El diseño de esta generación ya no está disponible. Selecciona
+                otro para crear nuevas alternativas.
               </p>
-              {design.backgroundPath && (
-                <button
-                  className="text-link"
+            )}
+            <label className="studio-adjustments" htmlFor="studio-adjustments">
+              <span>
+                Indicaciones para el ajuste <small>Opcional</small>
+              </span>
+              <textarea
+                id="studio-adjustments"
+                rows={3}
+                maxLength={1000}
+                value={adjustments}
+                disabled={!!busy}
+                placeholder="Ej. Mover el nombre al centro o quitar una frase decorativa."
+                onChange={(event) => {
+                  interacted.current = true;
+                  setAdjustments(event.target.value);
+                }}
+              />
+            </label>
+            <div className="studio-generate-actions">
+              <p>La imagen se adaptará con los datos de este pedido.</p>
+              <button
+                type="button"
+                className="button primary"
+                disabled={!!busy || !design || !!missing.length}
+                onClick={() => void generate()}
+              >
+                <RefreshCw size={19} /> Reemplazar datos
+              </button>
+            </div>
+          </section>
+          <section
+            className="studio-section"
+            ref={resultsSection}
+            aria-labelledby="studio-results-title"
+          >
+            <div className="studio-section-heading">
+              <h2 id="studio-results-title">2. Elige una alternativa</h2>
+            </div>
+            {generations.length > 0 && (
+              <label className="studio-history" htmlFor="studio-generation">
+                <span>Generaciones guardadas</span>
+                <select
+                  id="studio-generation"
+                  value={generationId}
                   disabled={!!busy}
-                  onClick={() => change({ backgroundPath: "" })}
+                  onChange={(event) => selectGeneration(event.target.value)}
                 >
-                  Volver a la imagen original
-                </button>
-              )}
-            </div>
-            <aside
-              className="design-inspector"
-              aria-label="Editor de zonas de texto"
-            >
-              <h2>Zonas de texto</h2>
-              {design.regions.length > 0 && (
-                <label>
-                  Zona seleccionada
-                  <select
-                    value={selected}
-                    onChange={(e) => setSelected(e.target.value)}
-                  >
-                    {design.regions.map((r, i) => (
-                      <option key={r.id} value={r.id}>
-                        {i + 1}.{" "}
-                        {designFields.find(([k]) => k === r.field)?.[1] ||
-                          r.field}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {!region ? (
-                <p>Detecta los textos con IA o añade una zona para comenzar.</p>
-              ) : (
-                <>
-                  <label>
-                    Dato del cliente
-                    <select
-                      value={region.field}
-                      onChange={(e) => changeRegion({ field: e.target.value })}
-                    >
-                      {designFields.map(([key, label]) => (
-                        <option key={key} value={key}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {region.field === "template" && (
-                    <label>
-                      Texto y datos
-                      <textarea
-                        rows={4}
-                        value={region.textTemplate}
-                        onChange={(e) =>
-                          changeRegion({ textTemplate: e.target.value })
-                        }
-                        placeholder="Mis padres {{father}} y {{mother}}"
-                      />
-                      <small>
-                        Usa llaves dobles: {"{{graduate}}"}, {"{{father}}"},{" "}
-                        {"{{school}}"}. Los demás nombres están en la lista de
-                        datos.
-                      </small>
-                    </label>
+                  {!result && (
+                    <option value="">Selecciona una generación</option>
                   )}
-                  {region.originalText && (
-                    <p className="design-original">
-                      <strong>Texto detectado:</strong> {region.originalText}
-                    </p>
-                  )}
-                  {order && (
-                    <p className="design-replacement">
-                      <strong>Se reemplazará por:</strong>
-                      <br />
-                      {resolveRegionText(region, order) ||
-                        "Este dato está vacío en el pedido."}
-                    </p>
-                  )}
-                  <div className="design-numbers">
-                    {(
-                      [
-                        ["x", "Izquierda (%)"],
-                        ["y", "Arriba (%)"],
-                        ["width", "Ancho (%)"],
-                        ["height", "Alto (%)"],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <label key={key}>
-                        {label}
-                        <input
-                          type="number"
-                          min={key === "width" || key === "height" ? 0.1 : 0}
-                          max={100}
-                          step="0.1"
-                          value={region[key]}
-                          onChange={(e) =>
-                            changeRegion({ [key]: Number(e.target.value) })
-                          }
-                        />
-                      </label>
-                    ))}
-                  </div>
-                  <label>
-                    Fuente
-                    <select
-                      value={region.fontFamily}
-                      onChange={(e) =>
-                        changeRegion({ fontFamily: e.target.value })
+                  {generations.map((item, index) => (
+                    <option value={item.generationId} key={item.generationId}>
+                      {generationLabel(item, index)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {result ? (
+              <>
+                {staleResult && (
+                  <p className="design-warning" role="alert">
+                    {missing.length
+                      ? "Completa los datos pendientes y vuelve a reemplazar los datos para obtener alternativas actualizadas."
+                      : "Los datos o la cantidad del pedido cambiaron. Vuelve a reemplazar los datos antes de guardar o imprimir estas imágenes."}
+                  </p>
+                )}
+                <div
+                  className="studio-alternatives"
+                  role="group"
+                  aria-label="Alternativas de invitación"
+                >
+                  {result.alternatives.map((item, index) => (
+                    <button
+                      type="button"
+                      className={
+                        "studio-alternative" +
+                        (alternativeId === item.id ? " selected" : "")
                       }
+                      key={item.id}
+                      aria-pressed={alternativeId === item.id}
+                      disabled={!!busy}
+                      onClick={() => {
+                        interacted.current = true;
+                        setAlternativeId(item.id);
+                      }}
                     >
-                      {![
-                        "serif",
-                        "sans-serif",
-                        "Cormorant Garamond",
-                        "Manrope",
-                        ...design.fontAssets.map((f) => f.family),
-                      ].includes(region.fontFamily) && (
-                        <option value={region.fontFamily}>
-                          {region.fontFamily} (detectada; carga la fuente)
-                        </option>
-                      )}
-                      <option value="serif">Serif del sistema</option>
-                      <option value="sans-serif">Sans del sistema</option>
-                      <option value="Cormorant Garamond">
-                        Cormorant Garamond
-                      </option>
-                      <option value="Manrope">Manrope</option>
-                      {design.fontAssets.map((f) => (
-                        <option key={f.path} value={f.family}>
-                          {f.family} (archivo original)
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className="design-numbers">
-                    <label>
-                      Tamaño (px)
-                      <input
-                        type="number"
-                        min={1}
-                        max={2000}
-                        value={region.fontSize}
-                        onChange={(e) =>
-                          changeRegion({ fontSize: Number(e.target.value) })
-                        }
+                      <ImageThumbnail
+                        path={item.path}
+                        name={`Alternativa ${index + 1}`}
                       />
-                    </label>
-                    <label>
-                      Color
-                      <input
-                        type="color"
-                        value={region.color}
-                        onChange={(e) =>
-                          changeRegion({ color: e.target.value })
-                        }
-                      />
-                    </label>
-                  </div>
-                  <label>
-                    Alineación
-                    <select
-                      value={region.align}
-                      onChange={(e) =>
-                        changeRegion({
-                          align: e.target.value as TextRegion["align"],
-                        })
-                      }
-                    >
-                      <option value="left">Izquierda</option>
-                      <option value="center">Centrado</option>
-                      <option value="right">Derecha</option>
-                    </select>
-                  </label>
-                  <div className="design-checks">
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={region.fontWeight === 700}
-                        onChange={(e) =>
-                          changeRegion({
-                            fontWeight: e.target.checked ? 700 : 400,
-                          })
-                        }
-                      />
-                      Negrita
-                    </label>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={region.italic}
-                        onChange={(e) =>
-                          changeRegion({ italic: e.target.checked })
-                        }
-                      />
-                      Cursiva
-                    </label>
-                  </div>
-                  <label className="design-check">
-                    <input
-                      type="checkbox"
-                      checked={!!region.backgroundColor}
-                      onChange={(e) =>
-                        changeRegion({
-                          backgroundColor: e.target.checked ? "#ffffff" : "",
-                        })
-                      }
-                    />
-                    Cubrir el texto original
-                  </label>
-                  {region.backgroundColor && (
-                    <label>
-                      Color de cobertura
-                      <input
-                        type="color"
-                        value={region.backgroundColor}
-                        onChange={(e) =>
-                          changeRegion({ backgroundColor: e.target.value })
-                        }
-                      />
-                    </label>
-                  )}
-                  <small>
-                    La cobertura es un rectángulo de color. En fondos con
-                    adornos, usa el fondo sin textos para conservarlos.
-                  </small>
-                  <button
-                    className="button danger"
-                    disabled={!!busy}
-                    onClick={() => {
-                      change({
-                        regions: design.regions.filter(
-                          (r) => r.id !== selected,
-                        ),
-                      });
-                      setSelected(
-                        design.regions.find((r) => r.id !== selected)?.id || "",
-                      );
-                    }}
-                  >
-                    <Trash2 size={17} />
-                    Eliminar esta zona
-                  </button>
-                </>
-              )}
-            </aside>
-          </fieldset>
-          <div className="design-generate">
-            <div>
-              <strong>
-                {order
-                  ? `Generar para ${order.customerName}`
-                  : "Selecciona un pedido para generar"}
-              </strong>
-              <p>
-                Revisa todas las apariciones del texto y la tipografía antes de
-                exportar.
+                      <span>
+                        <strong>Alternativa {index + 1}</strong>
+                        {alternativeId === item.id && (
+                          <Check size={20} aria-hidden="true" />
+                        )}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="studio-empty-results">
+                Selecciona un diseño y pulsa Reemplazar datos para recibir tres
+                alternativas.
               </p>
-            </div>
+            )}
+          </section>
+        </>
+      ) : !currentArtwork ? (
+        <Empty
+          icon={ImagePlus}
+          title="Todavía no hay una imagen final"
+          text="Crea tres alternativas y guarda la que elijas en este pedido."
+        >
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => {
+              interacted.current = true;
+              setView("generate");
+            }}
+          >
+            Crear alternativas
+          </button>
+        </Empty>
+      ) : (
+        <section className="studio-section">
+          <h2>Imagen final guardada</h2>
+          <p className="design-hint">
+            Diseño: {currentArtwork.designName}. La imagen permanece disponible
+            al volver a este pedido.
+          </p>
+          {staleArtwork && (
+            <p className="design-warning" role="alert">
+              Los datos del pedido están incompletos o cambiaron después de
+              guardar esta imagen. Completa los datos y crea nuevas alternativas
+              antes de imprimir.
+            </p>
+          )}
+        </section>
+      )}
+      {displayPath && (
+        <section
+          className="design-output studio-output"
+          aria-labelledby="studio-preview-title"
+        >
+          <div className="studio-section-heading">
+            <h2 id="studio-preview-title">
+              {view === "saved"
+                ? "Vista de la imagen guardada"
+                : "Revisa la alternativa elegida"}
+            </h2>
             <button
-              className="button primary"
-              disabled={!!busy || !order || !design.regions.length}
-              onClick={() => void generate()}
+              type="button"
+              className="button secondary small"
+              disabled={!displayAsset.url || !!busy}
+              onClick={() => {
+                setViewer(view === "saved" ? "saved" : "alternatives");
+                setViewerId(view === "saved" ? "saved-artwork" : alternativeId);
+              }}
             >
-              Generar invitación
+              <Expand size={18} /> Ampliar
             </button>
           </div>
-        </>
+          {displayAsset.error || displayCanvas.error ? (
+            <div className="studio-image-error">
+              <p className="error-box" role="alert">
+                {displayAsset.error || displayCanvas.error}
+              </p>
+              <button
+                type="button"
+                className="button secondary"
+                onClick={displayAsset.retry}
+              >
+                <RotateCcw size={18} /> Volver a cargar imagen
+              </button>
+            </div>
+          ) : displayAsset.url ? (
+            <button
+              type="button"
+              className="studio-large-preview"
+              aria-label="Ampliar invitación"
+              onClick={() => {
+                setViewer(view === "saved" ? "saved" : "alternatives");
+                setViewerId(view === "saved" ? "saved-artwork" : alternativeId);
+              }}
+            >
+              <img
+                src={displayAsset.url}
+                alt={
+                  view === "saved"
+                    ? `Imagen final de ${order.customerName}`
+                    : `Alternativa elegida de ${order.customerName}`
+                }
+              />
+            </button>
+          ) : (
+            <Loading />
+          )}
+          <p className="studio-review-note">
+            Revisa nombres, fechas y textos antes de imprimir.
+          </p>
+          <div className="design-actions">
+            {view === "generate" && (
+              <button
+                type="button"
+                className="button primary"
+                disabled={!!busy || staleResult || !alternative}
+                onClick={() => void saveFinal()}
+              >
+                <Save size={18} /> Guardar imagen final
+              </button>
+            )}
+            <button
+              type="button"
+              className="button secondary"
+              disabled={!!busy || staleDisplay || !displayCanvas.canvas}
+              onClick={() =>
+                displayCanvas.canvas &&
+                void downloadDesignPng(
+                  displayCanvas.canvas,
+                  `${order.code}.png`,
+                ).catch((failure) => setError(errorMessage(failure)))
+              }
+            >
+              <Download size={18} /> Descargar PNG
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={
+                !!busy || staleDisplay || !displayCanvas.canvas || !printInfo
+              }
+              onClick={() =>
+                displayCanvas.canvas &&
+                printInfo &&
+                void printDesign(displayCanvas.canvas, printInfo).catch(
+                  (failure) => setError(errorMessage(failure)),
+                )
+              }
+            >
+              <Printer size={18} /> Imprimir / Guardar PDF
+            </button>
+          </div>
+        </section>
       )}
-      <Sheet open={help} onOpenChange={setHelp} title="Cómo preparar un diseño">
-        <ol className="fill-guide">
-          <li>
-            <strong>Elige una imagen guardada.</strong> Las imágenes originales
-            se cargan en Diseños.
-          </li>
-          <li>
-            <strong>Detecta y revisa los textos.</strong> La IA propone las
-            zonas y el dato correspondiente. Puedes agregar varias zonas para un
-            mismo dato.
-          </li>
-          <li>
-            <strong>Conserva el fondo y la fuente.</strong> Para un resultado
-            exacto, carga el fondo sin textos con las mismas dimensiones y el
-            archivo de la tipografía. Una fuente detectada es una aproximación
-            hasta que cargues la original.
-          </li>
-          <li>
-            <strong>Guarda la imagen final.</strong> Genera y revisa el
-            resultado, guárdalo en este pedido y después exporta PNG o usa
-            Imprimir para guardar PDF.
-          </li>
-        </ol>
-        <p>
-          Si solo tienes una imagen terminada, puedes cubrir sus textos con un
-          color. Revisa que esas coberturas no tapen adornos.
-        </p>
-        <button className="button primary full" onClick={() => setHelp(false)}>
-          Entendido
-        </button>
-      </Sheet>
-      <Sheet
-        open={analyzeConfirm}
-        onOpenChange={setAnalyzeConfirm}
-        title="Volver a detectar textos"
-      >
-        <p>
-          Las zonas actuales se reemplazarán por una nueva detección. El
-          análisis utiliza la API de OpenAI.
-        </p>
-        <button className="button primary full" onClick={() => void detect()}>
-          Detectar de nuevo
-        </button>
-        <button
-          className="button secondary full"
-          onClick={() => setAnalyzeConfirm(false)}
-        >
-          Cancelar
-        </button>
-      </Sheet>
+      {viewer && (
+        <DesignImageViewer
+          designs={viewerDesigns}
+          selectedId={viewerId}
+          onSelect={(id) => {
+            setViewerId(id);
+            if (viewer === "alternatives") setAlternativeId(id);
+          }}
+          onClose={() => setViewer(null)}
+        />
+      )}
     </div>
   );
 }

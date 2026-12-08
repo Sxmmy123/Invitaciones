@@ -7,8 +7,8 @@
     "node": "22"
   },
   "scripts": {
-    "test": "node --test test/analyze.test.js test/callable.test.js test/image.test.js test/openai.test.js",
-    "check": "node --check src/index.js && node --check src/analyze.js && node --check src/image.js && node --check src/openai.js"
+    "test": "node --test",
+    "check": "node --check src/index.js && node --check src/analyze.js && node --check src/image.js && node --check src/openai.js && node --check src/generation.js && node --check src/generation-store.js && node --check src/image-edit.js && node --check src/invitation-data.js"
   },
   "dependencies": {
     "firebase-admin": "^14.5.1",

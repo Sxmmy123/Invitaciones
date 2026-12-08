@@ -21,6 +21,23 @@
   line-height: 1.5;
   font-weight: 750;
   overflow-wrap: anywhere;
+  padding-right: 36px;
+}
+.admin-order-edit {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  background: #eef3f6;
+  color: #31556a;
+}
+.admin-order-edit:hover {
+  background: #dce8ef;
+}
+.sheet .invitation-page {
+  padding: 0;
 }
 
 .admin-order-summary {

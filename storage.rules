@@ -41,5 +41,9 @@ service firebase.storage {
         && request.resource.contentType == 'image/png';
       allow update, delete: if false;
     }
+    match /orders/{orderId}/alternatives/{generationId}/{fileName} {
+      allow read: if admin();
+      allow write: if false;
+    }
   }
 }

@@ -1064,7 +1064,7 @@ suite("Permisos de pedidos y administradores", () => {
     );
     await assertFails(
       updateDoc(
-        doc(env.authenticatedContext("owner").firestore(), "orders/one"),
+        doc(env.unauthenticatedContext().firestore(), "orders/one"),
         clientEdit(),
       ),
     );
@@ -1086,6 +1086,169 @@ suite("Permisos de pedidos y administradores", () => {
       }),
     );
     await assertSucceeds(updateDoc(ref, clientEdit()));
+  });
+  it("permite al administrador corregir datos con ubicaciones pendientes sin cambiar dueño ni pagos", async () => {
+    const client = env.authenticatedContext("client-a").firestore();
+    await setDoc(doc(client, "orders/admin-edit"), order());
+    const admin = env.authenticatedContext("owner").firestore();
+    const ref = doc(admin, "orders/admin-edit");
+    await updateDoc(ref, {
+      confirmedQuantity: 80,
+      unitPriceCents: 250,
+      depositCents: 5000,
+      status: "confirmed",
+      updatedAt: serverTimestamp(),
+    });
+    const changed = {
+      ...clientEdit().details,
+      address: "",
+      city: "",
+      reception: true,
+      receptionVenue: "Salón de recepción",
+      receptionAddress: "",
+      sponsors: Array.from({ length: 7 }, () => ({
+        type: "Torta",
+        name: "Padrino Prueba",
+      })),
+    };
+    await assertSucceeds(updateDoc(ref, { ...clientEdit(), details: changed }));
+    const saved = (await getDoc(ref)).data()!;
+    expect(saved.details.address).toBe("");
+    expect(saved.details.city).toBe("");
+    expect(saved.details.receptionAddress).toBe("");
+    expect(saved.ownerId).toBe("client-a");
+    expect(saved.confirmedQuantity).toBe(80);
+    expect(saved.unitPriceCents).toBe(250);
+    expect(saved.depositCents).toBe(5000);
+    expect(saved.status).toBe("confirmed");
+    expect(saved.clientRevision).toBe(1);
+    await assertFails(
+      updateDoc(doc(client, "orders/admin-edit"), {
+        ...clientEdit(2),
+        details: changed,
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(client, "orders/admin-edit"), clientEdit(2)),
+    );
+  });
+  it("exige revisión consecutiva y separa las correcciones admin de identidad, estado y finanzas", async () => {
+    await setDoc(
+      doc(
+        env.authenticatedContext("client-a").firestore(),
+        "orders/admin-edit",
+      ),
+      order(),
+    );
+    const ref = doc(
+      env.authenticatedContext("owner").firestore(),
+      "orders/admin-edit",
+    );
+    for (const changes of [
+      clientEdit(0),
+      clientEdit(2),
+      { ...clientEdit(), ownerId: "owner" },
+      { ...clientEdit(), code: "INV-8765ABCD" },
+      { ...clientEdit(), confirmedQuantity: 120 },
+      { ...clientEdit(), depositCents: 100 },
+      { ...clientEdit(), status: "confirmed" },
+      { ...clientEdit(), clientEditedAt: new Date(0) },
+      { ...clientEdit(), requestedQuantity: 999 },
+    ])
+      await assertFails(updateDoc(ref, changes));
+    await assertSucceeds(updateDoc(ref, clientEdit()));
+    await assertFails(updateDoc(ref, clientEdit()));
+    await assertSucceeds(updateDoc(ref, clientEdit(2)));
+  });
+  it("valida fechas reales, horas y los otros datos al corregir como admin", async () => {
+    await setDoc(
+      doc(
+        env.authenticatedContext("client-a").firestore(),
+        "orders/admin-edit",
+      ),
+      order(),
+    );
+    const ref = doc(
+      env.authenticatedContext("owner").firestore(),
+      "orders/admin-edit",
+    );
+    for (const invalid of [
+      { eventDate: "2027-02-29" },
+      { eventDate: "2026-04-31" },
+      { eventTime: "24:00" },
+      { eventTime: "18:60" },
+      { graduate: "" },
+      { phone: "123" },
+      { quantity: 0 },
+      { address: "x" },
+      { city: "x" },
+      { reception: true, receptionVenue: "", receptionAddress: "" },
+      { sponsors: [{ type: "Torta", name: "" }] },
+    ]) {
+      const revised = { ...clientEdit().details, ...invalid };
+      await assertFails(
+        updateDoc(ref, {
+          ...clientEdit(),
+          details: revised,
+          phone: revised.phone,
+          requestedQuantity: revised.quantity,
+        }),
+      );
+    }
+    const leap = {
+      ...clientEdit().details,
+      eventDate: "2028-02-29",
+      eventTime: "00:00",
+    };
+    await assertSucceeds(updateDoc(ref, { ...clientEdit(), details: leap }));
+  });
+  it("impide que clientes creen pedidos con pendientes o fechas y horas inválidas", async () => {
+    const db = env.authenticatedContext("client-a").firestore();
+    for (const invalid of [
+      { address: "" },
+      { city: "" },
+      { reception: true, receptionVenue: "Salón", receptionAddress: "" },
+      { eventDate: "2027-02-29" },
+      { eventTime: "24:00" },
+    ])
+      await assertFails(
+        setDoc(doc(db, "orders/invalid-pending"), {
+          ...order(),
+          details: { ...details, ...invalid },
+        }),
+      );
+  });
+  it("reserva las generaciones al backend y permite leerlas solo a administradores", async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "orderGenerations/generated-one"), {
+        orderId: "one",
+        status: "ready",
+        createdBy: "owner",
+      });
+    });
+    const admin = env.authenticatedContext("owner").firestore();
+    const client = env.authenticatedContext("client-a").firestore();
+    await assertSucceeds(getDoc(doc(admin, "orderGenerations/generated-one")));
+    await assertSucceeds(getDocs(collection(admin, "orderGenerations")));
+    await assertFails(getDoc(doc(client, "orderGenerations/generated-one")));
+    await assertFails(getDocs(collection(client, "orderGenerations")));
+    await assertFails(
+      getDoc(
+        doc(
+          env.unauthenticatedContext().firestore(),
+          "orderGenerations/generated-one",
+        ),
+      ),
+    );
+    await assertFails(
+      setDoc(doc(admin, "orderGenerations/new-one"), { status: "ready" }),
+    );
+    await assertFails(
+      updateDoc(doc(admin, "orderGenerations/generated-one"), {
+        status: "ready",
+      }),
+    );
+    await assertFails(deleteDoc(doc(admin, "orderGenerations/generated-one")));
   });
   it("informa la revisión a cada admin y mantiene separados sus recibos de lectura", async () => {
     const db = env.authenticatedContext("client-a").firestore();

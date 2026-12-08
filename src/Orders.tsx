@@ -6,6 +6,7 @@ import {
   ChevronRight,
   GraduationCap,
   Palette,
+  Pencil,
   Plus,
   Search,
   SlidersHorizontal,
@@ -16,6 +17,7 @@ import { errorMessage, updateOrder, watchOrders } from "./services";
 import { money, statusLabels, totals, type Order } from "./model";
 import { Empty, Loading, Sheet } from "./ui";
 import "./admin-orders.css";
+import InvitationForm from "./InvitationForm";
 
 function deliveryLabel(value?: string) {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -64,6 +66,7 @@ export function Orders({ adminView = false }: { adminView?: boolean }) {
     if (adminView && searchParams.has("pedido")) {
       const nextParams = new URLSearchParams(searchParams);
       nextParams.delete("pedido");
+      nextParams.delete("editar");
       setSearchParams(nextParams, { replace: true });
     }
   }
@@ -291,6 +294,20 @@ export function Orders({ adminView = false }: { adminView?: boolean }) {
                   </>
                 )}
               </motion.button>
+              {adminView && (
+                <button
+                  type="button"
+                  className="icon-button admin-order-edit"
+                  title="Editar datos del cliente"
+                  aria-label={`Editar datos del cliente ${o.customerName}`}
+                  onClick={() => {
+                    setSelected(o.id);
+                    setSearchParams({ pedido: o.id, editar: "1" });
+                  }}
+                >
+                  <Pencil size={18} />
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -342,6 +359,15 @@ function OrderDetails({
   const toast = useToast(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [editParams, setEditParams] = useSearchParams();
+  const editing = adminView && editParams.get("editar") === "1";
+  function editDetails(open: boolean) {
+    const params = new URLSearchParams(editParams);
+    params.set("pedido", o.id);
+    if (open) params.set("editar", "1");
+    else params.delete("editar");
+    setEditParams(params, { replace: true });
+  }
   const [quantity, setQuantity] = useState(
       o.confirmedQuantity ?? o.requestedQuantity,
     ),
@@ -372,6 +398,26 @@ function OrderDetails({
       setBusy(false);
     }
   }
+  if (editing)
+    return (
+      <Sheet
+        open
+        onOpenChange={(open) => !open && editDetails(false)}
+        title="Editar datos del cliente"
+        description={o.customerName + " · " + o.code}
+        wide
+      >
+        <InvitationForm
+          key={o.id}
+          order={o}
+          adminEdit
+          onSaved={() => {
+            toast("Datos del cliente actualizados.");
+            editDetails(false);
+          }}
+        />
+      </Sheet>
+    );
   return (
     <Sheet
       open
@@ -382,6 +428,17 @@ function OrderDetails({
     >
       <div className="detail-title">
         <h3>{o.details.graduate}</h3>
+        {adminView && (
+          <button
+            type="button"
+            className="icon-button"
+            title="Editar datos del cliente"
+            aria-label="Editar datos del cliente"
+            onClick={() => editDetails(true)}
+          >
+            <Pencil size={18} />
+          </button>
+        )}
         <span className={"badge status-" + o.status}>
           {statusLabels[o.status]}
         </span>

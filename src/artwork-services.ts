@@ -1,6 +1,5 @@
 import {
   doc,
-  getDocFromServer,
   onSnapshot,
   runTransaction,
   serverTimestamp,
@@ -101,6 +100,18 @@ export async function saveOrderArtwork(
   const path = `orders/${order.id}/artwork/${crypto.randomUUID()}.png`;
   await uploadBytes(ref(storage, path), blob, { contentType: "image/png" });
   const artworkRef = doc(db, "orderArtwork", order.id);
+  const artwork: OrderArtwork = {
+    orderId: order.id,
+    path,
+    designId: design.id,
+    designName: design.name,
+    clientRevision,
+    confirmedQuantity,
+    printWidthMm: design.printWidthMm,
+    printHeightMm: design.printHeightMm,
+    createdBy: user.uid,
+    createdAt: null,
+  };
   await runTransaction(db, async (transaction) => {
     const currentOrder = await transaction.get(doc(db, "orders", order.id));
     const designRef = doc(db, "designs", design.id);
@@ -127,15 +138,7 @@ export async function saveOrderArtwork(
         "Los datos o la cantidad del pedido cambiaron. Recarga el pedido y vuelve a generar la imagen final.",
       );
     transaction.set(artworkRef, {
-      orderId: order.id,
-      path,
-      designId: design.id,
-      designName: design.name,
-      clientRevision,
-      confirmedQuantity,
-      printWidthMm: design.printWidthMm,
-      printHeightMm: design.printHeightMm,
-      createdBy: user.uid,
+      ...artwork,
       createdAt: serverTimestamp(),
     });
     transaction.set(usageRef, {
@@ -154,10 +157,8 @@ export async function saveOrderArtwork(
       lastUsedAt: serverTimestamp(),
     });
   });
-  const saved = await getDocFromServer(artworkRef);
-  if (!saved.exists())
-    throw new Error(
-      "La imagen final ya no está disponible. Recarga el pedido.",
-    );
-  return saved.data() as OrderArtwork;
+  // The transaction acknowledgement confirms all three writes. A separate read
+  // must not turn that committed save into an error; the watcher supplies its
+  // canonical server timestamp without making the caller repeat the upload.
+  return artwork;
 }

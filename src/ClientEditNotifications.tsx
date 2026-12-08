@@ -51,7 +51,7 @@ export default function ClientEditNotifications() {
       (error) => {
         if (active)
           toast(
-            "No pudimos comprobar los cambios de clientes. " +
+            "No pudimos comprobar los cambios de las invitaciones. " +
               errorMessage(error),
           );
       },
@@ -133,8 +133,8 @@ export default function ClientEditNotifications() {
       onOpenChange={(open) => {
         if (!open) void acknowledge();
       }}
-      title="Un cliente editó su invitación"
-      description={`${order.customerName} actualizó los datos de ${order.code}.`}
+      title="Se actualizó una invitación"
+      description={`${order.customerName} · se actualizaron datos de ${order.code}.`}
     >
       <div className="stack">
         <div
@@ -157,7 +157,7 @@ export default function ClientEditNotifications() {
           <p>
             <strong>{order.code}</strong>
             <br />
-            Los cambios del cliente están listos para revisar.
+            Los cambios están listos para revisar.
           </p>
         </div>
         <Link

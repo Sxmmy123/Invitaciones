@@ -46,6 +46,18 @@ suite("Archivos privados de diseños", () => {
   afterAll(async () => {
     await env?.cleanup();
   });
+  it("sólo permite leer alternativas al administrador y prohíbe escritura desde el navegador", async () => {
+    const path = "orders/order-one/alternatives/generation-one/alternativa-1.png";
+    await env.withSecurityRulesDisabled(async (context) => {
+      await uploadBytes(ref(context.storage(), path), bytes, { contentType: "image/png" });
+    });
+    const owner = env.authenticatedContext("owner").storage();
+    await assertSucceeds(getMetadata(ref(owner, path)));
+    await assertFails(getMetadata(ref(env.authenticatedContext("client").storage(), path)));
+    await assertFails(getMetadata(ref(env.unauthenticatedContext().storage(), path)));
+    await assertFails(uploadBytes(ref(owner, path), bytes, { contentType: "image/png" }));
+    await assertFails(deleteObject(ref(owner, path)));
+  });
   it("solo permite al equipo subir, consultar y borrar imágenes", async () => {
     const owner = env.authenticatedContext("owner").storage();
     await assertSucceeds(

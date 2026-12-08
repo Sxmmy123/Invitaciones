@@ -33,6 +33,44 @@ import {
   type Profile,
 } from "./model";
 import { clientCredentials } from "./username";
+import { z } from "zod";
+import { missingInvitationFields } from "../functions/src/invitation-data.js";
+
+const pendingLocationFields = new Set(["address", "city", "receptionAddress"]);
+export const adminInvitationSchema = z
+  .object({
+    ...invitationSchema.shape,
+    address: z
+      .string()
+      .trim()
+      .max(300)
+      .refine(
+        (value) => value === "" || value.length >= 3,
+        "Escribe una dirección válida o déjala pendiente.",
+      ),
+    city: z
+      .string()
+      .trim()
+      .max(100)
+      .refine(
+        (value) => value === "" || value.length >= 2,
+        "Escribe una ciudad válida o déjala pendiente.",
+      ),
+  })
+  .superRefine((details, context) => {
+    for (const missing of missingInvitationFields(details)) {
+      if (
+        pendingLocationFields.has(missing.field) &&
+        details[missing.field as "address" | "city" | "receptionAddress"] === ""
+      )
+        continue;
+      context.addIssue({
+        code: "custom",
+        path: missing.field.split("."),
+        message: `Revisa ${missing.label.toLocaleLowerCase("es")}.`,
+      });
+    }
+  });
 
 export async function registerClient(name: string, phoneInput: string) {
   const credentials = await clientCredentials(name);
@@ -233,6 +271,50 @@ export async function updateClientOrder(
     });
     transaction.update(doc(db, "users", auth.currentUser!.uid), {
       phone: details.phone,
+    });
+    return revision + 1;
+  });
+}
+export async function updateAdminOrderDetails(
+  id: string,
+  values: Invitation,
+  expectedRevision: number,
+) {
+  if (!navigator.onLine)
+    throw new Error("Necesitas conexión para guardar los cambios.");
+  const user = auth.currentUser;
+  if (!user)
+    throw new Error("Ingresa como administrador para editar la invitación.");
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
+    throw new Error(
+      "Vuelve a abrir la invitación antes de guardar los cambios.",
+    );
+  const details = adminInvitationSchema.parse(values);
+  const orderRef = doc(db, "orders", id);
+  return runTransaction(db, async (transaction) => {
+    const membership = await transaction.get(doc(db, "admins", user.uid));
+    if (!membership.exists())
+      throw new Error(
+        "No tienes permisos para editar datos como administrador.",
+      );
+    const current = await transaction.get(orderRef);
+    if (!current.exists()) throw new Error("No encontramos esta invitación.");
+    const revision = current.data().clientRevision || 0;
+    if (revision !== expectedRevision)
+      throw Object.assign(
+        new Error(
+          "La invitación cambió en otra sesión. Vuelve a abrirla para revisar los datos antes de guardar.",
+        ),
+        { code: "invita/conflict" },
+      );
+    transaction.update(orderRef, {
+      details,
+      customerName: details.customerName,
+      phone: details.phone,
+      requestedQuantity: details.quantity,
+      clientRevision: revision + 1,
+      clientEditedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
     return revision + 1;
   });
