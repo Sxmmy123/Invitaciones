@@ -250,7 +250,7 @@ test("paid operations are blocked until all required fields are complete and sna
   for (const changed of [
     { ...order, clientRevision: 3 },
     { ...order, confirmedQuantity: 70 },
-    { ...order, details: { ...details, address: "" } },
+    { ...order, details: { ...details, address: "AB" } },
     { ...order, details: { ...details, eventTime: "24:00" } },
   ])
     assert.throws(() => assertCurrentOrder(changed, input), {
@@ -364,6 +364,63 @@ test("successful generation persists exactly three private alternatives and cach
   h.advance(90_001);
   assert.notEqual((await h.generate()).generationId, result.generationId);
   assert.equal(h.calls.edit, 2);
+});
+
+test("the generation handler completes all three images with both addresses blank in every reception mode", async () => {
+  for (const mode of [
+    { reception: false },
+    { reception: true, receptionSamePlace: true },
+    { reception: true, receptionSamePlace: false },
+  ]) {
+    const h = harness();
+    h.documents.set(`orders/${input.orderId}`, {
+      ...order,
+      details: { ...details, ...mode, address: "", receptionAddress: "" },
+    });
+    const edit = h.deps.edit;
+    h.deps.edit = async (image, prompt) => {
+      assert.match(prompt, /"address":""/);
+      assert.match(prompt, /"receptionAddress":""/);
+      assert.match(prompt, /omite por completo esa dirección desconocida/);
+      assert.match(prompt, /Nunca inventes una dirección/);
+      return edit(image, prompt);
+    };
+    const result = await h.generate();
+    assert.equal(result.alternatives.length, 3);
+    assert.equal(h.files.size, 3);
+    assert.equal(h.calls.edit, 1);
+    assert.equal(
+      h.documents.get(`orderGenerations/${result.generationId}`).status,
+      "completed",
+    );
+    assert.equal(
+      h.documents.get(`orders/${input.orderId}`).details.address,
+      "",
+    );
+    assert.equal(
+      h.documents.get(`orders/${input.orderId}`).details.receptionAddress,
+      "",
+    );
+  }
+});
+
+test("blank addresses do not bypass required venue, reception venue or city before the handler charges quota", async () => {
+  for (const invalid of [
+    { venue: "" },
+    { reception: true, receptionSamePlace: false, receptionVenue: "" },
+    { city: "" },
+  ]) {
+    const h = harness();
+    h.documents.set(`orders/${input.orderId}`, {
+      ...order,
+      details: { ...details, address: "", receptionAddress: "", ...invalid },
+    });
+    await assert.rejects(h.generate(), { code: "failed-precondition" });
+    assert.equal(h.calls.edit, 0);
+    assert.equal(h.calls.download, 0);
+    assert.equal(h.documents.has("imageGenerationUsage/admin"), false);
+    assert.equal(h.files.size, 0);
+  }
 });
 
 test("order changes during download stop before spending on AI", async () => {

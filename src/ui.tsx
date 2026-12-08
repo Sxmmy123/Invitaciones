@@ -166,16 +166,17 @@ export function Onboarding({
           <li>
             <strong>Fecha, hora y lugar</strong>
             <p>
-              Completa la unidad educativa, fecha, hora, lugar y dirección.
-              Ejemplo: Teatro Municipal, Av. Central 123, a las 18:00.
+              Completa la unidad educativa, fecha, hora, lugar y ciudad. La
+              dirección es opcional. Ejemplo: Teatro Municipal, a las 18:00.
             </p>
           </li>
           <li>
             <strong>Datos opcionales</strong>
             <p>
               Los padres son opcionales. Si hay recepción, elige si será en el
-              mismo lugar o indica otro lugar y su dirección. Añade solo los
-              padrinos necesarios, hasta 7, con su tipo y nombre completo.
+              mismo lugar o indica otro lugar; su dirección también es opcional.
+              Añade solo los padrinos necesarios, hasta 7, con su tipo y nombre
+              completo.
             </p>
           </li>
           <li>

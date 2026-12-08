@@ -20,7 +20,10 @@ export const invitationSchema = z
     eventDate: text(10).min(10, "Selecciona la fecha."),
     eventTime: text(5).min(5, "Selecciona la hora."),
     venue: text().min(2, "Escribe el lugar."),
-    address: text(300).min(3, "Escribe la dirección."),
+    address: text(300).refine(
+      (value) => value === "" || value.length >= 3,
+      "Escribe una dirección válida o deja este campo vacío.",
+    ),
     reception: z.boolean(),
     receptionSamePlace: z.boolean().optional(),
     receptionVenue: text(),
@@ -49,12 +52,6 @@ export const invitationSchema = z
         code: "custom",
         path: ["receptionVenue"],
         message: "Escribe el lugar de la recepción.",
-      });
-    if (reception.enabled && !reception.samePlace && !reception.address)
-      ctx.addIssue({
-        code: "custom",
-        path: ["receptionAddress"],
-        message: "Escribe la dirección de la recepción.",
       });
   });
 export type Invitation = z.infer<typeof invitationSchema>;

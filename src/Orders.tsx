@@ -467,14 +467,7 @@ function OrderDetails({
         <dt>Lugar</dt>
         <dd>{o.details.venue}</dd>
         <dt>Dirección</dt>
-        <dd>
-          {o.details.address || "—"}
-          {!o.details.address.trim() && (
-            <small className="detail-pending">
-              Pendiente: falta completar la dirección.
-            </small>
-          )}
-        </dd>
+        <dd>{o.details.address.trim() || "No especificada (opcional)"}</dd>
         <dt>Ciudad / promoción</dt>
         <dd>
           {o.details.city || "—"} · {o.details.year}
@@ -493,14 +486,7 @@ function OrderDetails({
             {!reception.samePlace && (
               <>
                 <dt>Dirección de la recepción</dt>
-                <dd>
-                  {reception.address || "—"}
-                  {!reception.address && (
-                    <small className="detail-pending">
-                      Pendiente: falta completar la dirección.
-                    </small>
-                  )}
-                </dd>
+                <dd>{reception.address || "No especificada (opcional)"}</dd>
               </>
             )}
           </>

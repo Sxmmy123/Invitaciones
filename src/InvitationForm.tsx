@@ -464,7 +464,7 @@ export default function InvitationForm({
     const id = "invita-" + name;
     const pending =
       !!order &&
-      (name === "address" || name === "city" || name === "receptionAddress") &&
+      name === "city" &&
       (adminEdit || !order.details[name].trim()) &&
       !String(values[name] ?? "").trim();
     const describedBy =
@@ -479,13 +479,7 @@ export default function InvitationForm({
           id={id}
           type={type}
           placeholder={placeholder}
-          required={
-            !optional &&
-            !(
-              adminEdit &&
-              ["address", "city", "receptionAddress"].includes(name)
-            )
-          }
+          required={!optional && !(adminEdit && name === "city")}
           autoComplete={
             name === "customerName"
               ? "name"
@@ -575,7 +569,7 @@ export default function InvitationForm({
             "Dirección",
             "Avenida, calle y número",
             "text",
-            false,
+            true,
             "span-2",
           )}
           {field("city", "Ciudad", "Ej. La Paz")}
@@ -684,7 +678,7 @@ export default function InvitationForm({
                     "Dirección de la recepción",
                     "Dirección completa",
                     "text",
-                    false,
+                    true,
                     "span-2",
                   )}
                 </div>
@@ -895,7 +889,7 @@ export default function InvitationForm({
           <h1>Datos de la invitación</h1>
           <p className="page-description">
             {adminEdit
-              ? "Corrige los datos del pedido. Las direcciones y la ciudad pueden quedar pendientes; los pagos se conservan."
+              ? "Corrige los datos del pedido. La ciudad puede quedar pendiente; los pagos se conservan."
               : "Completa los datos tal como deben aparecer."}
           </p>
           {code && (

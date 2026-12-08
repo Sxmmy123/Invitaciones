@@ -107,6 +107,30 @@ describe("Generación de alternativas por pedido", () => {
     ).rejects.toThrow("Ciudad");
     expect(fake.call).not.toHaveBeenCalled();
   });
+  it("permite generar y guardar sin direcciones, incluso con recepción en otro lugar", async () => {
+    const withoutAddresses: Order = {
+      ...order,
+      details: {
+        ...order.details,
+        address: "",
+        reception: true,
+        receptionSamePlace: false,
+        receptionVenue: "Otro salón",
+        receptionAddress: "",
+      },
+    };
+    const generated = await generateInvitationAlternatives(
+      withoutAddresses,
+      design,
+    );
+    expect(fake.call).toHaveBeenCalledOnce();
+    await saveGeneratedAlternative(
+      withoutAddresses,
+      generated,
+      generated.alternatives[0],
+    );
+    expect(fake.save).toHaveBeenCalledOnce();
+  });
   it("envía identificadores y revisión, sin mandar datos sensibles desde el cliente", async () => {
     const generated = await generateInvitationAlternatives(
       order,

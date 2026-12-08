@@ -101,11 +101,11 @@ service cloud.firestore {
         && stringMax(d.eventDate,10) && d.eventDate.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && calendarDate(d.eventDate)
         && stringMax(d.eventTime,5) && d.eventTime.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
         && stringMax(d.venue,160) && d.venue.size() >= 2
-        && stringMax(d.address,300) && ((pendingLocations && d.address == '') || d.address.size() >= 3)
+        && stringMax(d.address,300) && (d.address == '' || d.address.size() >= 3)
         && d.reception is bool && d.get('receptionSamePlace', false) is bool
         && stringMax(d.receptionVenue,160) && stringMax(d.receptionAddress,300)
         && (!d.reception || receptionAtMainPlace(d)
-          || (d.receptionVenue.size() > 0 && (pendingLocations || d.receptionAddress.size() > 0)))
+          || d.receptionVenue.size() > 0)
         && stringMax(d.city,100) && ((pendingLocations && d.city == '') || d.city.size() >= 2)
         && d.year is int && d.year >= 2020 && d.year <= 2100
         && d.quantity is int && d.quantity > 0 && d.quantity <= 10000

@@ -28,26 +28,23 @@ test("complete invitations need no parents, reception or sponsors", () => {
   assert.deepEqual(missingInvitationFields(complete()), []);
 });
 
-test("same-place reception needs only general venue/address and reports general location errors once", () => {
+test("same-place reception requires the general venue but accepts an unknown general address", () => {
   const data = { ...complete(), reception: true, receptionSamePlace: true };
   assert.deepEqual(missingInvitationFields(data), []);
-  assert.deepEqual(fields({ ...data, venue: "", address: "" }), [
-    "venue",
-    "address",
-  ]);
+  assert.deepEqual(fields({ ...data, venue: "", address: "" }), ["venue"]);
   assert.deepEqual(
     missingInvitationFields({
       ...data,
       eventDate: "",
       eventTime: "",
       venue: "",
-      address: "",
+      address: "A",
     }).map(({ label }) => label),
     ["Fecha", "Hora", "Lugar", "Dirección"],
   );
 });
 
-test("disabled reception ignores retained locations, while other-place mode requires both own fields", () => {
+test("disabled reception ignores retained locations, while other-place mode requires its venue", () => {
   assert.deepEqual(
     missingInvitationFields({
       ...complete(),
@@ -58,11 +55,11 @@ test("disabled reception ignores retained locations, while other-place mode requ
   );
   assert.deepEqual(
     fields({ ...complete(), reception: true, receptionSamePlace: false }),
-    ["receptionVenue", "receptionAddress"],
+    ["receptionVenue"],
   );
   assert.deepEqual(
     fields({ ...complete(), reception: true, receptionSamePlace: "true" }),
-    ["receptionSamePlace", "receptionVenue", "receptionAddress"],
+    ["receptionSamePlace", "receptionVenue"],
   );
 });
 
@@ -86,7 +83,7 @@ test("legacy same-place text is accepted safely but differing reception addresse
   );
   assert.deepEqual(
     fields({ ...complete(), reception: true, receptionVenue: "Salón Jardín" }),
-    ["receptionAddress"],
+    [],
   );
 });
 test("real calendar dates and 24 hour times are required", () => {
@@ -102,7 +99,7 @@ test("real calendar dates and 24 hour times are required", () => {
   for (const eventTime of ["24:00", "12:60", "7:30", "17-30", ""])
     assert.deepEqual(fields({ ...complete(), eventTime }), ["eventTime"]);
 });
-test("blank pending locations are returned instead of invented placeholders", () => {
+test("blank optional addresses do not conceal a required city", () => {
   assert.deepEqual(
     fields({
       ...complete(),
@@ -112,8 +109,46 @@ test("blank pending locations are returned instead of invented placeholders", ()
       receptionVenue: "Salón",
       receptionAddress: "",
     }),
-    ["address", "city", "receptionAddress"],
+    ["city"],
   );
+});
+
+test("optional addresses remain strings and validate written length without weakening required venues", () => {
+  const data = {
+    ...complete(),
+    reception: true,
+    receptionSamePlace: false,
+    receptionVenue: "Salón Jardín",
+    address: "",
+    receptionAddress: "",
+  };
+  assert.deepEqual(missingInvitationFields(data), []);
+  assert.deepEqual(
+    missingInvitationFields({ ...data, address: "  ", receptionAddress: "  " }),
+    [],
+  );
+  assert.deepEqual(
+    missingInvitationFields({ ...data, address: "abc", receptionAddress: "A" }),
+    [],
+  );
+  assert.deepEqual(
+    missingInvitationFields({
+      ...data,
+      address: "a".repeat(300),
+      receptionAddress: "b".repeat(300),
+    }),
+    [],
+  );
+  for (const address of [null, undefined, 123, "A", "AB", "x".repeat(301)])
+    assert.deepEqual(fields({ ...data, address }), ["address"]);
+  for (const receptionAddress of [null, undefined, 123, "x".repeat(301)])
+    assert.deepEqual(fields({ ...data, receptionAddress }), [
+      "receptionAddress",
+    ]);
+  assert.deepEqual(fields({ ...data, venue: "", receptionVenue: "" }), [
+    "venue",
+    "receptionVenue",
+  ]);
 });
 test("present sponsor rows must have both valid fields and at most seven rows", () => {
   assert.deepEqual(

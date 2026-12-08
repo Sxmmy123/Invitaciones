@@ -4,6 +4,9 @@ const text = (value, min, max) =>
   typeof value === "string" &&
   value.trim().length >= min &&
   value.trim().length <= max;
+const optionalText = (value, min, max) =>
+  typeof value === "string" &&
+  (value.trim().length === 0 || text(value, min, max));
 
 function realDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
@@ -52,7 +55,7 @@ export function missingInvitationFields(details) {
       /^([01]\d|2[0-3]):[0-5]\d$/.test(data.eventTime),
   );
   check("venue", "Lugar", text(data.venue, 2, 160));
-  check("address", "Dirección", text(data.address, 3, 300));
+  check("address", "Dirección", optionalText(data.address, 3, 300));
   check("city", "Ciudad", text(data.city, 2, 100));
   check(
     "year",
@@ -83,7 +86,7 @@ export function missingInvitationFields(details) {
     check(
       "receptionAddress",
       "Dirección de la recepción",
-      text(data.receptionAddress, 1, 300),
+      optionalText(data.receptionAddress, 1, 300),
     );
   }
   if (!Array.isArray(data.sponsors) || data.sponsors.length > 7) {

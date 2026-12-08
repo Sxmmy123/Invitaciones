@@ -1295,12 +1295,12 @@ suite("Permisos de pedidos y administradores", () => {
   it("impide que clientes creen pedidos con pendientes o fechas y horas inválidas", async () => {
     const db = env.authenticatedContext("client-a").firestore();
     for (const invalid of [
-      { address: "" },
+      { address: "x" },
       { city: "" },
       {
         reception: true,
         receptionSamePlace: false,
-        receptionVenue: "Salón",
+        receptionVenue: "",
         receptionAddress: "",
       },
       { eventDate: "2027-02-29" },
@@ -1312,6 +1312,51 @@ suite("Permisos de pedidos y administradores", () => {
           details: { ...details, ...invalid },
         }),
       );
+  });
+  it("permite enviar y corregir pedidos sin direcciones en todos los modos de recepción", async () => {
+    const client = env.authenticatedContext("client-a").firestore();
+    const admin = env.authenticatedContext("owner").firestore();
+    for (const [index, mode] of [
+      { reception: false, receptionSamePlace: true, receptionVenue: "" },
+      { reception: true, receptionSamePlace: true, receptionVenue: "" },
+      {
+        reception: true,
+        receptionSamePlace: false,
+        receptionVenue: "Otro salón",
+      },
+    ].entries()) {
+      const location = { ...mode, address: "", receptionAddress: "" };
+      const path = "orders/optional-address-" + index;
+      await assertSucceeds(
+        setDoc(doc(client, path), {
+          ...order(),
+          details: { ...details, ...location },
+        }),
+      );
+      await assertSucceeds(
+        updateDoc(doc(client, path), {
+          ...clientEdit(),
+          details: { ...clientEdit().details, ...location },
+        }),
+      );
+      await assertSucceeds(
+        updateDoc(doc(admin, path), {
+          ...clientEdit(2),
+          details: {
+            ...clientEdit().details,
+            ...location,
+            sponsors: Array.from({ length: 7 }, () => ({
+              type: "Graduación",
+              name: "Padrino Prueba",
+            })),
+          },
+        }),
+      );
+      const saved = (await getDoc(doc(client, path))).data()!;
+      expect(saved.details.address).toBe("");
+      expect(saved.details.receptionAddress).toBe("");
+      expect(saved.clientRevision).toBe(2);
+    }
   });
   it("acepta recepción opcional o en el mismo lugar sin pedir ubicación duplicada", async () => {
     const db = env.authenticatedContext("client-a").firestore();
@@ -1336,7 +1381,7 @@ suite("Permisos de pedidos y administradores", () => {
           ...details,
           reception: true,
           receptionSamePlace: true,
-          address: "",
+          venue: "",
         },
       }),
     );
@@ -1364,7 +1409,11 @@ suite("Permisos de pedidos y administradores", () => {
     await assertSucceeds(
       setDoc(doc(db, "orders/other-place"), { ...order(), details: other }),
     );
-    for (const invalid of [{ receptionVenue: "" }, { receptionAddress: "" }])
+    for (const invalid of [
+      { receptionVenue: "" },
+      { address: "x" },
+      { receptionAddress: "x".repeat(301) },
+    ])
       await assertFails(
         setDoc(doc(db, "orders/other-place-invalid"), {
           ...order(),
@@ -1372,7 +1421,7 @@ suite("Permisos de pedidos y administradores", () => {
         }),
       );
   });
-  it("conserva recepciones antiguas e identifica solo frases inequívocas de mismo lugar", async () => {
+  it("conserva recepciones antiguas sin exigir direcciones", async () => {
     const db = env.authenticatedContext("client-a").firestore();
     const legacy = {
       ...details,
@@ -1391,13 +1440,13 @@ suite("Permisos de pedidos y administradores", () => {
           details: { ...legacy, receptionVenue },
         }),
       );
-    await assertFails(
+    await assertSucceeds(
       setDoc(doc(db, "orders/legacy-other-missing"), {
         ...order(),
         details: { ...legacy, receptionVenue: "Salón diferente" },
       }),
     );
-    await assertFails(
+    await assertSucceeds(
       setDoc(doc(db, "orders/explicit-other-missing"), {
         ...order(),
         details: { ...legacy, receptionSamePlace: false },

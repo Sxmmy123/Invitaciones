@@ -73,7 +73,7 @@ beforeEach(() => {
   mock.order = { clientRevision: 2, ownerId: "client-one", depositCents: 500 };
 });
 describe("Corrección de datos por administración", () => {
-  it("acepta recepción en el mismo lugar sin campos duplicados y mantiene pendientes generales", () => {
+  it("acepta recepción en el mismo lugar sin campos duplicados y ciudad pendiente", () => {
     expect(
       adminInvitationSchema.safeParse({
         ...details(),
@@ -89,10 +89,13 @@ describe("Corrección de datos por administración", () => {
       }).success,
     ).toBe(false);
   });
-  it("permite pendientes vacíos pero exige datos válidos y una recepción con lugar", () => {
+  it("permite direcciones opcionales y ciudad pendiente, pero exige datos válidos y una recepción con lugar", () => {
     expect(adminInvitationSchema.safeParse(details()).success).toBe(true);
     for (const invalid of [
       { address: "x" },
+      { address: "ab" },
+      { address: "a".repeat(301) },
+      { receptionAddress: "a".repeat(301) },
       { city: "x" },
       { eventDate: "2027-02-29" },
       { eventTime: "24:00" },
@@ -102,6 +105,13 @@ describe("Corrección de datos por administración", () => {
       expect(
         adminInvitationSchema.safeParse({ ...details(), ...invalid }).success,
       ).toBe(false);
+    expect(
+      adminInvitationSchema.safeParse({
+        ...details(),
+        address: "123",
+        receptionAddress: "x",
+      }).success,
+    ).toBe(true);
   });
   it("incrementa revisión y avisa sin escribir identidad, perfil, finanzas ni estado", async () => {
     await expect(updateAdminOrderDetails("one", details(), 2)).resolves.toBe(3);

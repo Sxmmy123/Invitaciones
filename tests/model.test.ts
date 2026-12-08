@@ -32,21 +32,63 @@ describe("Formulario y cuentas del pedido", () => {
       invitationSchema.shape.phone.safeParse("+591 (700) 12-345").success,
     ).toBe(true);
   });
-  it("exige dirección cuando hay recepción", () =>
+  it("permite direcciones vacías incluso cuando la recepción está en otro lugar", () =>
     expect(
       invitationSchema.safeParse({
         ...valid,
         reception: true,
         receptionSamePlace: false,
         receptionVenue: "Salón",
+        address: "",
+        receptionAddress: "",
       }).success,
-    ).toBe(false));
+    ).toBe(true));
+  it("valida direcciones opcionales y mantiene obligatorios los lugares y la ciudad", () => {
+    expect(invitationSchema.shape.address.parse("  ")).toBe("");
+    for (const address of ["", "123", "a".repeat(300)])
+      expect(invitationSchema.safeParse({ ...valid, address }).success).toBe(
+        true,
+      );
+    for (const address of ["x", "ab", "a".repeat(301)])
+      expect(invitationSchema.safeParse({ ...valid, address }).success).toBe(
+        false,
+      );
+    for (const receptionAddress of ["", "x", "a".repeat(300)])
+      expect(
+        invitationSchema.safeParse({
+          ...valid,
+          reception: true,
+          receptionSamePlace: false,
+          receptionVenue: "Salón",
+          receptionAddress,
+        }).success,
+      ).toBe(true);
+    expect(
+      invitationSchema.safeParse({
+        ...valid,
+        receptionAddress: "a".repeat(301),
+      }).success,
+    ).toBe(false);
+    for (const invalid of [{ venue: "" }, { city: "" }])
+      expect(invitationSchema.safeParse({ ...valid, ...invalid }).success).toBe(
+        false,
+      );
+    expect(
+      invitationSchema.safeParse({
+        ...valid,
+        reception: true,
+        receptionSamePlace: false,
+        receptionVenue: "",
+        receptionAddress: "",
+      }).success,
+    ).toBe(false);
+  });
   it("usa el lugar principal para la recepción sin pedirlo otra vez", () => {
     const details = { ...valid, reception: true, receptionSamePlace: true };
     expect(invitationSchema.safeParse(details).success).toBe(true);
     expect(
       invitationSchema.safeParse({ ...details, address: "" }).success,
-    ).toBe(false);
+    ).toBe(true);
     expect(
       invitationSchema.safeParse({
         ...details,
@@ -72,7 +114,7 @@ describe("Formulario y cuentas del pedido", () => {
         receptionVenue: "Salón diferente",
         receptionAddress: "",
       }).success,
-    ).toBe(false);
+    ).toBe(true);
   });
   it("ignora la ubicación de una recepción desactivada y valida el tipo de la preferencia", () => {
     expect(

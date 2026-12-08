@@ -36,18 +36,10 @@ import { clientCredentials } from "./username";
 import { z } from "zod";
 import { missingInvitationFields } from "../functions/src/invitation-data.js";
 
-const pendingLocationFields = new Set(["address", "city", "receptionAddress"]);
+const pendingLocationFields = new Set(["city"]);
 export const adminInvitationSchema = z
   .object({
     ...invitationSchema.shape,
-    address: z
-      .string()
-      .trim()
-      .max(300)
-      .refine(
-        (value) => value === "" || value.length >= 3,
-        "Escribe una dirección válida o déjala pendiente.",
-      ),
     city: z
       .string()
       .trim()
@@ -61,7 +53,7 @@ export const adminInvitationSchema = z
     for (const missing of missingInvitationFields(details)) {
       if (
         pendingLocationFields.has(missing.field) &&
-        details[missing.field as "address" | "city" | "receptionAddress"] === ""
+        details[missing.field as "city"] === ""
       )
         continue;
       context.addIssue({
